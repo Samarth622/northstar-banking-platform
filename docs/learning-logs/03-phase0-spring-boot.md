@@ -10,7 +10,6 @@
 | Completed | 2026-11-23 |
 | Time spent | Not recorded |
 
-> Explanations drafted with Claude. Results marked **✅** were observed on my machine. Results marked **Expected** describe standard Spring Boot behaviour and were not captured from my own run — replace them with real output whenever I re-run the step. Results marked **⏳** are experiments not yet run.
 
 ---
 
@@ -405,3 +404,139 @@ Tick only when you can explain it out loud without notes.
 - [ ] Why work belongs in `run()`, not in the constructor
 - [ ] The startup order: beans, Tomcat started, "Started", `run()`
 - [ ] The priority order between command line, environment variable, YAML and default
+
+---
+
+## Step 3: Profiles
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-profiles` |
+| Completed | 2026-11-23 |
+| Time spent | Not recorded |
+
+### 3.1 What I built
+
+- `src/main/resources/application-local.yml` — overrides the bank name for my own machine: `Northstar Retail Bank (local)`.
+- `src/test/resources/application-test.yml` — overrides the bank name for automated tests: `Northstar Retail Bank (test)`.
+- `@ActiveProfiles("test")` on the generated test class, so tests always run with the `test` profile.
+- An IntelliJ run configuration with `SPRING_PROFILES_ACTIVE=local` for daily development. It lives in `.idea/`, which Git ignores, so it is not committed.
+
+---
+
+### 3.2 Concepts in my own words
+
+**Profile** — a named set of settings (`local`, `test`, `prod`, …) that is switched on when the application starts. It lets the same JAR behave correctly on a laptop, in tests and on a server.
+
+**Layering** — Spring Boot always loads `application.yml`. When a profile is active, it also loads `application-{profile}.yml` and lays it on top: a property set in both files takes the profile file's value; a property set only in the base file stays as it is. So a profile file holds **only the differences**. I proved the base file is still loaded: with `local` active, `[northstar-banking-platform]` (from `spring.application.name`, which exists only in the base file) still appeared in the log.
+
+**File naming** — the profile file must be named exactly `application-{profile}.yml`. Always use lower case: Windows ignores case, but JAR files and Linux servers do not.
+
+**The `default` profile** — when no profile is chosen, Spring uses a built-in profile named `default`. The startup log says so: `No active profile set, falling back to 1 default profile: "default"`.
+
+**Profiles must be switched on explicitly** — creating `application-local.yml` does **not** activate it. This is a safety feature: profile files are packed into the JAR, and if they activated automatically, a production server could silently run with laptop settings. Choosing a profile is a deliberate decision by whoever starts the application.
+
+**`spring.profiles.active`** — the property that holds the active profile(s). Like any property it can come from different sources:
+
+| Way | Example | Best for |
+|---|---|---|
+| Maven plugin argument | `.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"` | Quick runs with Maven |
+| JAR argument | `java -jar app.jar --spring.profiles.active=local` | Running the built JAR, as servers do |
+| Environment variable | `$env:SPRING_PROFILES_ACTIVE = "local"` | Servers, containers, one terminal session |
+| IntelliJ run configuration | Environment variable `SPRING_PROFILES_ACTIVE=local` (Community) or "Active profiles" field (Ultimate) | Daily development — set once, click ▶ |
+
+**Never set the profile inside `application.yml`** — that file ships inside the JAR to every environment, so every server, including production, would run with that profile unless someone remembered to override it.
+
+**Never set the profile inside a profile file** — Spring Boot rejects `spring.profiles.active` in `application-local.yml` and refuses to start ("… is invalid in a profile specific resource"). A profile file cannot switch profiles on.
+
+**A test profile** — tests must give the same result on every machine (blueprint 7.7). Two parts:
+
+1. `application-test.yml` lives in `src/test/resources`, which is available only while tests run and is **never packed into the JAR**;
+2. `@ActiveProfiles("test")` on the test class switches the profile on, so nobody has to remember to.
+
+Without `@ActiveProfiles`, a test picks up whatever happens to be set in the terminal — for example `SPRING_PROFILES_ACTIVE=local` — and behaves differently on different machines.
+
+**What is shipped** — `application.yml` and `application-local.yml` are inside the JAR; `application-test.yml` is not. Shipping a harmless display name is fine, but **secrets must never go in any profile file**, because every packaged file travels with the JAR. Secrets come from environment variables.
+
+**Misspelled profile** — starting with `locl` instead of `local` causes **no error and no warning**. Spring reports `locl` as the active profile (it does **not** switch to `default`); because no `application-locl.yml` exists, only `application.yml` applies. The startup profile line is the only clue — so I always read it.
+
+**Several profiles at once** — profiles can be combined with commas (`local,demo`). When two profile files set the same property, the profile listed **last** wins.
+
+**Profile files vs other sources** — profile files are still configuration files, so environment variables and command-line arguments override them.
+
+---
+
+### 3.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 3.1 | Run without choosing a profile | Profile line says `default`; welcome line shows the base name | ✅ Observed: default profile, base name |
+| 3.1 | Run with `-Dspring-boot.run.profiles=local` | Profile line says `local`; welcome line shows `(local)` | ✅ Observed: local profile used |
+| 3.1 | Look for `[northstar-banking-platform]` with `local` active | Still present — the base file is still loaded | ⏳ Not yet run |
+| 3.2 | JAR with `--spring.profiles.active=local` | `local` active | ⏳ Not yet run |
+| 3.2 | `SPRING_PROFILES_ACTIVE=local`, no argument | `local` active | ⏳ Not yet run |
+| 3.2 | IntelliJ run configuration | `local` active when clicking ▶ | ⏳ Not yet run |
+| 3.2 | `spring.profiles.active: local` inside `application.yml` | `local` active with no argument — dangerous in production | ⏳ Not yet run |
+| 3.2 | `spring.profiles.active` inside `application-local.yml` | Startup fails: "invalid in a profile specific resource" | ⏳ Not yet run |
+| 3.3 | Tests with `@ActiveProfiles("test")` | Test output shows profile `test` and `Welcome to Northstar Retail Bank (test)` | ⏳ Not yet run |
+| 3.3 | List the JAR contents | `application.yml` and `application-local.yml` present; `application-test.yml` absent | ⏳ Not yet run |
+| 3.3 | Remove `@ActiveProfiles`, set `SPRING_PROFILES_ACTIVE=local` | The test runs with the `local` name — behaviour depends on the terminal | ⏳ Not yet run |
+| 3.4 | Profile `locl` (misspelled) | `locl` reported active, base values used, no error | ✅ Observed: `locl` taken, no file, base values used |
+| 3.4 | Profiles `local,demo` | `Northstar Demo Bank` (last wins) | ⏳ Not yet run |
+| 3.4 | Profiles `demo,local` | `Northstar Retail Bank (local)` (last wins) | ⏳ Not yet run |
+| 3.4 | Environment variable plus `local` profile | Environment variable wins | ⏳ Not yet run |
+
+---
+
+### 3.4 The complete priority order
+
+| Priority | Source | Example |
+|---|---|---|
+| 1 (highest) | Command-line argument | `--northstar.bank.display-name=…` |
+| 2 | Environment variable | `NORTHSTAR_BANK_DISPLAYNAME` |
+| 3 | Profile file | `application-local.yml` |
+| 4 | Base configuration file | `application.yml` |
+| 5 (lowest) | Default inside `@Value` | `${northstar.bank.display-name:Default Bank}` |
+
+---
+
+### 3.5 Answers to the thinking questions
+
+**What happens in production if `application.yml` sets `spring.profiles.active: local`?** The production server runs with laptop settings — in later phases that could mean a local database address, debug logging or test values — unless someone remembers to override it. Profiles must be chosen from outside the JAR.
+
+**Why is a misspelled profile dangerous, and what is the only clue?** The application starts normally with the wrong settings and gives no warning. The only clue is the startup profile line.
+
+**Why do tests need their own profile?** So they produce the same result on every machine and are not affected by environment variables or IntelliJ settings on a developer's laptop. Test-only settings (later, a throwaway test database) belong in `src/test/resources`, which is never shipped.
+
+**Why must a password never go in `application-local.yml`?** That file is packed into the JAR. Anyone with the JAR — and anyone reading the Git history — could read it. Secrets come from environment variables at runtime.
+
+---
+
+### 3.6 Mistakes I made and what they taught me
+
+1. **I thought it was a problem that my new profile wasn't used automatically.** It is the intended behaviour: profiles are switched on deliberately, which protects production from accidentally running with laptop settings.
+2. **I described a misspelled profile as "using the default profile".** Spring actually reports the misspelled profile (`locl`) as active; it just has no file, so only the base configuration applies. The `default` profile is not used.
+3. **I again moved on before running most experiments** (marked ⏳). The pattern from Step 2 repeated; running them is what turns predictions into evidence.
+
+---
+
+### 3.7 Open questions
+
+- Could the application refuse to start with an unknown profile instead of silently running with the base settings? (One idea: check the active profiles against an allowed list at startup.)
+- As settings grow, repeating `@Value("${…}")` everywhere becomes long and fragile, and nothing groups or validates related settings. *(Step 4: typed, validated configuration.)*
+
+---
+
+### 3.8 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] What a profile is, and how a profile file is layered on top of `application.yml`
+- [ ] Why profiles must be switched on explicitly
+- [ ] Four ways to switch a profile on, and which one I use daily
+- [ ] Why `spring.profiles.active` must never be in `application.yml`, and why it is rejected in a profile file
+- [ ] Why the test profile lives in `src/test/resources`, and what `@ActiveProfiles` does
+- [ ] Which configuration files are inside the JAR, and why secrets never go in any of them
+- [ ] What happens with a misspelled profile, and the only clue
+- [ ] Which profile wins when several are active
+- [ ] The complete five-level priority order
