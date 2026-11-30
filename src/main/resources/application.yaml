@@ -1,3 +1,7 @@
 spring:
   application:
     name: northstar-banking-platform
+
+northstar:
+  bank:
+    display-name: Northstar Retail Bank
