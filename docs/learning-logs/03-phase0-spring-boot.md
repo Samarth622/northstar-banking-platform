@@ -5,11 +5,12 @@
 | Field | Value |
 |-------|-------|
 | Phase | 0 — Engineering workspace and Java refresh |
-| Branch | `feature/NRB-18-spring-boot-skeleton` (merged in PR #3) |
+| Branches | `feature/NRB-18-spring-boot-skeleton` (project skeleton, merged in PR #3) and `docs/e00-skeleton-evidence` (Step 1 documentation) |
 | Started | November 2026 |
 | Completed | 2026-11-23 |
 | Time spent | Not recorded |
 
+> Explanations drafted with Claude. Results marked **✅** were observed on my machine. Results marked **Expected** describe standard Spring Boot behaviour and were not captured from my own run — replace them with real output whenever I re-run the step. Results marked **⏳** are experiments not yet run.
 
 ---
 
@@ -540,3 +541,167 @@ Tick only when you can explain it out loud without notes.
 - [ ] What happens with a misspelled profile, and the only clue
 - [ ] Which profile wins when several are active
 - [ ] The complete five-level priority order
+
+---
+
+## Step 4: Typed, validated configuration
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-typed-config` |
+| Completed | 2026-11-23 |
+| Time spent | Not recorded |
+
+### 4.1 What I built
+
+- `com.northstar.bank.config.NorthstarProperties` — one immutable record holding all `northstar.*` settings, with a nested record per YAML group: `Bank`, `Money`, `Transfer`.
+- `@ConfigurationPropertiesScan` on the main class, so every `@ConfigurationProperties` class under `com.northstar.bank` is registered automatically.
+- `WelcomeLogger` now receives `NorthstarProperties` through its constructor instead of an `@Value` string, and logs all three settings.
+- New settings: `northstar.money.currency: INR` and `northstar.transfer.max-per-transaction: "100000.00"`.
+- `spring-boot-starter-validation` added to `pom.xml` by hand (no version — the Spring Boot BOM manages it), and validation rules on every setting.
+
+```yaml
+northstar:
+  bank:
+    display-name: Northstar Retail Bank
+  money:
+    currency: INR
+  transfer:
+    max-per-transaction: "100000.00"
+```
+
+---
+
+### 4.2 Concepts in my own words
+
+**Why `@Value` does not scale** — with many settings, property names become strings scattered across classes; a typo is found only when the app runs; nothing groups related settings; and nothing checks that values make sense (a negative transfer limit is accepted).
+
+**Typed configuration** — one class that describes a group of settings. Spring fills it automatically from configuration. Its shape mirrors the YAML:
+
+```
+northstar                        →  NorthstarProperties
+  bank.display-name              →    bank().displayName()
+  money.currency                 →    money().currency()
+  transfer.max-per-transaction   →    transfer().maxPerTransaction()
+```
+
+**Relaxed binding** — YAML's kebab-case (`display-name`) maps to Java's camelCase (`displayName`) automatically. The same mapping lets environment variables such as `NORTHSTAR_BANK_DISPLAYNAME` override it.
+
+**Records and constructor binding** — a record has `final` components and no setters, so Spring fills it through its constructor and nobody can change the settings while the app runs.
+
+**`@ConfigurationProperties` alone is not enough** — it describes *how* to fill the class (`prefix = "northstar"`) but does not register it with Spring. Registration happens through `@ConfigurationPropertiesScan` (scans for every such class, like component scanning) or `@EnableConfigurationProperties(SomeClass.class)` (lists each class by hand). Plain `@Component` does not work for records, because constructor binding requires one of those two registrations.
+
+**Injecting objects** — constructor injection works for whole objects, not just values: `WelcomeLogger(NorthstarProperties properties)` receives the filled configuration bean.
+
+**Typos in Java are caught by the compiler** — `properties.bank().displayName()` is a normal method call, so a typo such as `displayNam()` is flagged immediately by IntelliJ and fails the build — unlike a typo inside an `@Value("${…}")` string, found only at runtime.
+
+**A missing property without validation becomes `null`** — unlike `@Value`, typed configuration does not stop with "Could not resolve placeholder". A missing setting is silently bound as `null`, which shows up later as `Welcome to null` or a `NullPointerException` that does not say which setting is missing.
+
+**Money in YAML is quoted** — unquoted, YAML reads `100000.00` as a number first and the trailing zeros are lost (`100000`). Quoted, YAML passes the exact text `"100000.00"`, which becomes `BigDecimal("100000.00")` with scale 2. `100000` and `100000.00` are not equal as `BigDecimal`s (Log 02, A3), so money is always quoted.
+
+**Types check the format** — a value that cannot be converted (`"one lakh"` for a `BigDecimal`) stops the app at startup. But types do not check meaning: `"-500.00"` is a valid number and was accepted.
+
+**Bean Validation (Jakarta Validation)** — a Java standard for describing rules as annotations. `spring-boot-starter-validation` brings in **Hibernate Validator**, the library that checks them. After adding a dependency: **Load Maven Changes** (Ctrl+Shift+O) in IntelliJ, and confirm with `.\mvnw.cmd dependency:tree`.
+
+| Annotation | Rule | Used on |
+|---|---|---|
+| `@Validated` | Check this configuration class at startup | `NorthstarProperties` |
+| `@NotNull` | Must be present | each group; `maxPerTransaction` |
+| `@NotBlank` | Text must be present and not just spaces | `displayName`, `currency` |
+| `@Pattern(regexp = "INR")` | Text must match | `currency` (ADR-002: INR only) |
+| `@Positive` | Greater than zero | `maxPerTransaction` |
+| `@Digits(integer = 17, fraction = 2)` | At most 17 digits before and 2 after the decimal point | `maxPerTransaction` (future column `NUMERIC(19,2)`) |
+
+**Validation fails fast, before any code runs** — validation happens when Spring creates the configuration bean, long before `WelcomeLogger.run()`. A broken rule stops the app with a clear report instead of a later `NullPointerException`.
+
+**Reading the failure report** — Spring Boot prints an `APPLICATION FAILED TO START` block:
+
+| Line | Tells me |
+|---|---|
+| `Property` | Which setting is wrong (e.g. `northstar.transfer.maxPerTransaction`) |
+| `Value` | What it was set to (e.g. `"-500.00"`) |
+| `Origin` | Where it came from — file, line and column |
+| `Reason` | Which rule it broke (e.g. `must be greater than 0`) |
+
+**`@Valid` and cascading validation** — the validator checks the rules on the record it is given. It looks **inside** a nested record (`Bank`, `Money`, `Transfer`) only when that component carries `@Valid`. Without `@Valid`, `@NotNull` still checks that the group exists, but every rule inside it is silently ignored. Forgetting `@Valid` is one of the most common configuration mistakes; real projects guard it with a test that expects startup to fail on a bad value (Phase 2).
+
+---
+
+### 4.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 4.1 | Build with the new record | Compiles; test passes | ✅ Observed: compiled successfully |
+| 4.1 | Run without registering it | Nothing changes — not registered and not used | ✅ Observed: ran as before |
+| 4.2 | Run with `local` after switching to typed configuration | `Welcome to Northstar Retail Bank (local)` — profiles still apply | ⏳ Not yet run |
+| 4.2 | Typo in Java: `displayNam()` | IntelliJ flags it immediately; the build fails | ⏳ Not yet run |
+| 4.2 | Typo in YAML: `display-nam` | No clear error: `Welcome to null` or a `NullPointerException` | ⏳ Not yet run |
+| 4.3 | Run with `local` and three settings | Name from `application-local.yml`; currency and limit from `application.yml` | ✅ Observed: currency and limit came from the base file |
+| 4.3 | Limit without quotes | Trailing zeros lost | ✅ Observed: printed `100000` |
+| 4.3 | Limit `"one lakh"` | `APPLICATION FAILED TO START` — cannot convert to `BigDecimal` | ✅ Observed: failed to start |
+| 4.3 | Limit `"-500.00"` (before validation) | App starts with a negative limit | ✅ Observed: app started normally |
+| 4.4 | Valid values with validation | Starts normally | ✅ Observed |
+| 4.4 | Limit `"-500.00"` | Fails: `must be greater than 0` | ✅ Observed: refused to start with a validation message |
+| 4.4 | Limit `"100.555"` | Fails: `numeric value out of bounds (<17 digits>.<2 digits> expected)` | ✅ Observed: refused to start with a validation message |
+| 4.4 | Currency `USD` | Fails: `only INR is supported in the first release` | ✅ Observed: refused to start with a validation message |
+| 4.4 | `display-name` removed | Fails with a validation message naming the bank setting — not a `NullPointerException` | ✅ Observed: refused to start with a validation message |
+| 4.5 | `@Valid` removed from `transfer`, limit `"-500.00"` | App starts — the negative limit slips through | ⏳ Not yet run |
+| 4.5 | `@Valid` restored | Fails again | ⏳ Not yet run |
+| 4.5 | `@Valid` removed from all groups, currency `USD` | App starts — `@Pattern` ignored | ⏳ Not yet run |
+| 4.5 | `@Valid` removed, whole `transfer` block deleted | Fails — `@NotNull` still catches a missing group | ⏳ Not yet run |
+
+---
+
+### 4.4 Comparison: three ways of reading configuration
+
+| Situation | `@Value` | Typed configuration | Typed + validated |
+|---|---|---|---|
+| Property missing | Clear startup error ("Could not resolve placeholder") | Silent `null` → later `NullPointerException` | Clear startup error naming the property |
+| Typo in the property name (Java side) | Found at runtime | Found by the compiler | Found by the compiler |
+| Wrong type (`"one lakh"`) | Startup error | Startup error | Startup error |
+| Nonsense value (`"-500.00"`) | Accepted | Accepted | Clear startup error with the rule broken |
+| All settings visible in one place | No | Yes | Yes |
+
+---
+
+### 4.5 Answers to the thinking questions
+
+**Why is a negative transfer limit dangerous?** It is a valid number, so types accept it, but it makes no business sense. In Phase 7, any check like "is this amount within the limit?" would behave nonsensically, and nothing would warn us. Validation turns that silent danger into a startup failure.
+
+**Why is a validation error better than a `NullPointerException`?** The validation report names the exact property, its value, the file and line it came from, and the rule broken. A `NullPointerException` only says something was `null`, somewhere, later.
+
+**What does `@Valid` do?** It tells the validator to look inside a nested object and check its rules too.
+
+---
+
+### 4.6 Mistakes I made and what they taught me
+
+1. **I predicted a `NullPointerException` when the bank name was missing after adding validation.** With validation, the app stops earlier — when the configuration bean is created — with a clear message naming the property. Lesson: validation moves failures to startup and makes them readable.
+2. **I described errors in general terms ("an exception and a message come") instead of recording the property and reason.** Lesson: a diagnosis needs specifics — which property, which value, which rule.
+3. **I skipped the 4.2 typo experiments and the 4.5 nested-validation experiments** (marked ⏳). The `@Valid` trap is exactly the kind of silent failure worth seeing with my own eyes.
+
+---
+
+### 4.7 Open questions
+
+- The transfer settings will move into the `limits` module when it exists (Phase 7). How do several modules each own their configuration?
+- How do I write a test that proves the app refuses to start with an invalid value? (Phase 2.)
+- The currency is a plain `String` for now. How will it relate to the `Money` value object in Phase 5?
+
+---
+
+### 4.8 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] Four problems with `@Value` at scale
+- [ ] How a configuration record mirrors the YAML, and relaxed binding
+- [ ] Why `@ConfigurationProperties` alone is not enough, and how `@ConfigurationPropertiesScan` registers it
+- [ ] Why a typo in an accessor is safer than a typo in an `@Value` string
+- [ ] Why typed configuration without validation gives `null` for a missing property
+- [ ] Why money in YAML is quoted
+- [ ] The difference between a type check and a validation rule
+- [ ] Adding a dependency by hand, and why it has no version
+- [ ] Each validation annotation and what it protects
+- [ ] How to read an `APPLICATION FAILED TO START` report
+- [ ] What `@Valid` does, and what happens without it
