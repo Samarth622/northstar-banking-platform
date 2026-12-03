@@ -7,3 +7,7 @@ spring:
 northstar:
   bank:
     display-name: Northstar Retail Bank
+  money:
+    currency: INR
+  transfer:
+    max-per-transaction: "100000.00"
