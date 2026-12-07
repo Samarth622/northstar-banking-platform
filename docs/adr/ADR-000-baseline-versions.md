@@ -16,7 +16,7 @@ This is a long-running learning project (many months). The goal is to learn the 
 
 ## Options considered
 
-1. **Follow the blueprint versions exactly** (Java 21, Spring Boot 3.5.x, PostgreSQL 18.x).
+1. **Follow the blueprint versions exactly** (Java 21, Spring Boot 3.5.x, PostgreSQL 18.7).
    - Pro: matches the blueprint's examples; large volume of existing tutorials.
    - Con: may start on an older generation with a shorter remaining support window.
 2. **Use the newest stable version of every component.**
@@ -42,11 +42,19 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 | Spring Boot | 4.1.2 | `pom.xml` (`spring-boot-starter-parent`); start.spring.io | ✅ GA release |
 | Spring Security | Managed by Spring Boot BOM (not yet added) | — | Added in Phase 1 |
 | Maven (via Wrapper) | _(fill in, from `.\mvnw.cmd -v`)_ | `.mvn/wrapper/maven-wrapper.properties` | ✅ Builds the project successfully |
-| PostgreSQL (Docker image tag) | To be decided | — | Recorded when Docker Compose is added (Assignment 4) |
+| PostgreSQL (Docker image tag) | `postgres:18.7` | postgresql.org release announcements (18.7: 2026-11-12; 19.0: 2026-11-19); Docker Hub official image | ✅ Starts healthy with Docker Compose |
 | Flyway | Managed by Spring Boot BOM (not yet added) | — | Checked against the PostgreSQL version in Assignment 4 |
-| Testcontainers | To be decided | — | Recorded when added (Phase 2) |
+| Docker Engine (developer machine) | 29.9.3 | `docker version` | ✅ Developer tooling, not pinned |
+| Docker Compose plugin (developer machine) | 5.7.1 | `docker compose version` | ✅ Developer tooling, not pinned |
 
 **Compatibility evidence (2026-11-23):** `.\mvnw.cmd clean verify` → `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`, on Java 21 with Spring Boot 4.1.2.
+
+## Decision
+
+**PostgreSQL exception (2026-12-07):** PostgreSQL uses 18.7 rather than the newest
+major version, 19, which was released on 2026-11-19 and whose Flyway support could not
+yet be confirmed. The image tag is pinned to an exact version so every machine runs the
+same database; upgrades are deliberate, reviewed changes.
 
 ## Consequences
 
@@ -67,6 +75,8 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 - Adding PostgreSQL, Flyway or Testcontainers: fill in their rows.
 - Any component in the table approaching end of support.
 - Any compatibility problem discovered during development.
+- **PostgreSQL 19:** re-evaluate once 19.1 is released and Flyway lists 19 as supported.
+- **PostgreSQL 18 minor releases** (published about every three months): update the exact tag in `docker-compose.yaml`.
 
 ## Revision history
 
@@ -74,3 +84,4 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 |------|--------|
 | 2026-11-17 | Proposed: newest stable versions, provisionally. |
 | 2026-11-23 | Accepted: Spring Boot 4.1.2 with Java 21; version record filled in; Java 25 noted as a review trigger. |
+| 2026-12-07 | PostgreSQL 18.7 chosen and pinned; Docker tooling versions recorded; PostgreSQL 19 added as a review trigger. |
