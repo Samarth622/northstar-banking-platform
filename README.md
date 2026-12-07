@@ -2,6 +2,7 @@
 
 Backend platform for **Northstar Retail Bank (NRB)**, a fictional retail bank, built as a learn-before-build Java and Spring Boot capstone project.
 
+> **Educational simulator — synthetic data only.** This is not a real bank and not a production banking system. See the [disclaimer](#disclaimer).
 
 ## What this project is
 
@@ -39,7 +40,7 @@ A phase is complete only when its exit gate passes, not when the code compiles.
 
 ## Technology
 
-Exact versions are recorded in [ADR-000](docs/adr/ADR-000-baseline-versions.md), `pom.xml`, the Maven Wrapper and (later) `docker-compose.yml`. This README deliberately does not repeat version numbers, so it cannot drift out of date.
+Exact versions are recorded in [ADR-000](docs/adr/ADR-000-baseline-versions.md), `pom.xml`, the Maven Wrapper and `docker-compose.yml`. This README deliberately does not repeat version numbers, so it cannot drift out of date.
 
 - Java, Spring Boot, Spring Security, Spring Data JPA / Hibernate, Bean Validation
 - PostgreSQL (via Docker Compose) with Flyway migrations
@@ -60,20 +61,32 @@ You do not need to install Maven or PostgreSQL locally: the project ships with t
 ## Getting started
 
 ```powershell
-# Clone the repository
+# 1. Clone the repository
 git clone https://github.com/Samarth622/northstar-banking-platform.git
 cd northstar-banking-platform
 
-# Build and run all tests
+# 2. Create your local secrets file, then replace change-me with your own password
+Copy-Item .env.example .env
+
+# 3. Start PostgreSQL (Docker Desktop must be running)
+docker compose up --wait
+
+# 4. Build and run all tests
 .\mvnw.cmd clean verify
 
-# Run the application (http://localhost:8080)
+# 5. Run the application (http://localhost:8080)
 .\mvnw.cmd spring-boot:run
 ```
 
-On macOS/Linux use `./mvnw` instead of `.\mvnw.cmd`. Stop the application with Ctrl+C.
+On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.cmd`. Stop the application with Ctrl+C.
 
-There are no endpoints yet, so `http://localhost:8080` returns a 404 page; that confirms the server is running. PostgreSQL via Docker Compose and a health endpoint are added in later steps.
+**Local database notes**
+
+- PostgreSQL listens on **`localhost:5433`**, not the default 5432, so it does not clash with a locally installed PostgreSQL. It is reachable only from your own computer.
+- `.env` holds your local password and is ignored by Git. **Never commit it.**
+- `docker compose stop` or `docker compose down` keeps your data. `docker compose down -v` **deletes all data**.
+
+The application does not use the database yet, and there are no endpoints, so `http://localhost:8080` returns a 404 page. The database connection, Flyway migrations and a health endpoint are added in the next steps.
 
 ## Repository layout
 
@@ -82,6 +95,8 @@ northstar-banking-platform/
 ├── README.md
 ├── pom.xml             Maven build definition
 ├── mvnw, mvnw.cmd      Maven Wrapper scripts (Linux/macOS and Windows)
+├── docker-compose.yml  Local PostgreSQL for development
+├── .env.example        Template for the local, uncommitted .env file
 ├── .mvn/wrapper/       Maven Wrapper configuration
 ├── review.cmd          On-demand local code review
 ├── .gitignore
@@ -99,7 +114,7 @@ northstar-banking-platform/
     └── blueprint/      Project blueprint (design reference)
 ```
 
-Database, Docker and further modules are added as each phase begins.
+Further modules, migrations and delivery files are added as each phase begins.
 
 ## Documentation
 
