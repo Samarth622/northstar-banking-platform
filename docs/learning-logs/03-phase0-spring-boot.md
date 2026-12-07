@@ -10,8 +10,6 @@
 | Completed | 2026-11-23 |
 | Time spent | Not recorded |
 
-> Explanations drafted with Claude. Results marked **✅** were observed on my machine. Results marked **Expected** describe standard Spring Boot behaviour and were not captured from my own run — replace them with real output whenever I re-run the step. Results marked **⏳** are experiments not yet run.
-
 ---
 
 ## 1. Spring Initializr decisions
@@ -705,3 +703,225 @@ Tick only when you can explain it out loud without notes.
 - [ ] Each validation annotation and what it protects
 - [ ] How to read an `APPLICATION FAILED TO START` report
 - [ ] What `@Valid` does, and what happens without it
+
+---
+
+## Step 5: More about beans
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-clock-bean` |
+| Scratch branches (never merged) | `scratch/two-beans`, `scratch/lifecycle`, `scratch/singleton` |
+| Completed | 2026-12-07 |
+| Time spent | Not recorded |
+
+### 5.1 What I built
+
+- `com.northstar.bank.config.ClockConfig` — a `@Configuration` class with a `@Bean` method that returns `Clock.systemUTC()`.
+- `WelcomeLogger` now receives the `Clock` through its constructor (alongside `NorthstarProperties`) and logs the startup time as `startedAt=Instant.now(clock)`.
+- Experiments for two beans of the same type, the bean lifecycle and singleton scope were planned on scratch branches, which are deleted rather than merged.
+
+Example log line (expected format):
+
+```
+Welcome to Northstar Retail Bank (local) | currency=INR | maxPerTransaction=100000.00 | startedAt=2026-12-07T05:48:30.123456Z
+```
+
+---
+
+### 5.2 Concepts in my own words
+
+**`@Component` vs `@Bean`**
+
+| | `@Component` | `@Configuration` + `@Bean` |
+|---|---|---|
+| Used for | My own classes, which I can annotate | Classes I cannot edit (JDK, libraries), or beans that need setup code |
+| Bean type | The annotated class | The method's return type |
+| Bean name | Class name, first letter lowercase (`welcomeLogger`) | Method name (`clock`) |
+
+Both annotations are needed for a `@Bean` method to work: `@Configuration` so component scanning finds the class, and `@Bean` so Spring calls the method once and registers what it returns.
+
+**Why time comes from an injected `Clock`** — code that calls `Instant.now()` directly cannot be told what "now" is, so time-based rules cannot be tested without waiting. With an injected `Clock`, production uses `Clock.systemUTC()`, while a test can pass a fixed or shifted clock:
+
+```java
+Clock addedAt = Clock.fixed(Instant.parse("2026-11-23T10:00:00Z"), ZoneOffset.UTC);
+Clock oneDayLater = Clock.offset(addedAt, Duration.ofHours(25));
+```
+
+A rule such as "a beneficiary can receive money only 24 hours after being added" can then be tested in milliseconds, with the same result every time (Log 02, experiment C-3).
+
+**Reading an ISO 8601 timestamp** — `2026-12-07T05:48:30.123456Z`
+
+| Part | Meaning |
+|---|---|
+| `2026-12-07` | Date (year-month-day) |
+| `T` | Separator between date and time |
+| `05:48:30` | Time, 24-hour clock |
+| `.123456` | Fraction of a second |
+| `Z` | UTC |
+
+India Standard Time is UTC + 05:30, so `05:48Z` is 11:18 on my computer's clock — the same moment written for a different place. Northstar stores and calculates in UTC and converts to Indian time only for display (Log 02, C2).
+
+**Reading "could not be found"** — without `@Bean`, no `Clock` bean exists. Spring reports which constructor parameter it could not fill (`Parameter 1` = the **second** parameter, because counting starts at 0) and suggests the fix in the **Action** line.
+
+**Several dependencies** — a constructor can ask for as many beans as it needs; Spring supplies each one. More than four or five parameters usually means the class is doing too much.
+
+**Two beans of the same type**
+
+| Beans of the requested type | What Spring does |
+|---|---|
+| None | Fails: "required a bean of type … that could not be found" |
+| Exactly one | Injects it |
+| Two or more | Fails: "required a single bean, but 2 were found" |
+
+Two fixes:
+
+- **`@Primary`** on one bean — "use this one unless someone asks for another";
+- **`@Qualifier("beanName")`** at the injection point — "I want this specific bean".
+
+When both are present, `@Qualifier` wins: an explicit request beats a default.
+
+**The bean lifecycle**
+
+| Stage | What happens | Hook |
+|---|---|---|
+| Created | Constructor runs; dependencies passed in | Constructor |
+| Initialized | One-time setup checks | `@PostConstruct` (`jakarta.annotation`) |
+| Ready | The whole application has started | `CommandLineRunner`, `ApplicationReadyEvent` |
+| Destroyed | The application is stopping | `@PreDestroy` (`jakarta.annotation`) |
+
+Expected startup order: constructor → `@PostConstruct` → `Tomcat started` → `Started … in X seconds` → `CommandLineRunner` (my `Welcome to …` line) → `ApplicationReadyEvent`.
+
+`@PostConstruct` must stay quick, because it delays startup. `@PreDestroy` runs only on a **graceful** shutdown (Ctrl+C); a forced kill (`Stop-Process -Force`) or a crash skips it.
+
+**Never rely on shutdown code for correctness** — if a transfer's safety depended on `@PreDestroy`, a crash would leave it half done. A transfer must be safe at the moment its database transaction commits: before the commit, nothing happened; after the commit, everything is saved (Phase 6).
+
+**Singleton scope** — by default Spring creates **one** instance of each bean and gives that same object to everyone. In a web application many requests run at the same time on different threads, all through the same service object.
+
+| Kind of field | Safe in a singleton? |
+|---|---|
+| `final` dependencies set once (`Clock`, `NorthstarProperties`) | ✅ Yes |
+| Per-request data (current customer, amount) | ❌ Never |
+| Running totals or counters | ❌ Never |
+
+Per-request data lives in method parameters and local variables (each request has its own copy). Permanent data lives in the database. `System.identityHashCode(object)` shows whether two references point to the same object: the same number means the same object.
+
+**Scratch branches** — experiments go on a `scratch/…` branch that is never merged. Untracked files follow me when I switch branches, so I commit the experiment on the scratch branch, switch away, and delete it with `git branch -D` (force-delete is needed because its commit exists nowhere else — and throwing it away is the point).
+
+---
+
+### 5.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 5.1 | Run with the `Clock` bean | `startedAt=…Z`, 5 h 30 min behind my computer's clock | ✅ Observed: timestamp shown (I learned to read the format afterwards) |
+| 5.1 | Remove `@Bean` | Fails: `WelcomeLogger` "required a bean of type 'java.time.Clock' that could not be found" | ✅ Observed: failed to start |
+| 5.1 | Remove `@Configuration` | Fails the same way — the class is never scanned, so its `@Bean` method is never called | ✅ Observed: did not work |
+| 5.2 | Two `NotificationSender` beans | Fails: "required a single bean, but 2 were found"; Action suggests `@Primary` or `@Qualifier` | ⏳ Not yet run |
+| 5.2 | `@Primary` on the log sender | `log` injected | ⏳ Not yet run |
+| 5.2 | `@Qualifier("inboxNotificationSender")` | `inbox` injected | ⏳ Not yet run |
+| 5.2 | `@Primary` and `@Qualifier` together | `inbox` injected — the explicit request wins | ⏳ Not yet run |
+| 5.3 | Order of lifecycle lines | Constructor, `@PostConstruct`, Tomcat started, Started, Welcome, `ApplicationReadyEvent` | ⏳ Not yet run |
+| 5.3 | Ctrl+C | `@PreDestroy` line appears | ⏳ Not yet run |
+| 5.3 | `Stop-Process -Id <pid> -Force` | No `@PreDestroy` line | ⏳ Not yet run |
+| 5.3 | IntelliJ Stop button (optional) | Depends on IntelliJ and the operating system | ⏳ Not yet run |
+| 5.4 | Two beans log the `Clock` they received | Both print the same number — one shared instance | ⏳ Not yet run |
+
+---
+
+### 5.4 Code review: a stateful `TransferService`
+
+```java
+@Service
+public class TransferService {
+    private final Clock clock;                          // field A
+    private String currentCustomerId;                   // field B
+    private BigDecimal todayTotal = BigDecimal.ZERO;    // field C
+
+    public void transfer(String customerId, BigDecimal amount) {
+        this.currentCustomerId = customerId;
+        this.todayTotal = todayTotal.add(amount);
+        // ... a few milliseconds of work ...
+        debit(currentCustomerId, amount);
+    }
+}
+```
+
+1. **Field B, two customers at once:** customer A's request sets `currentCustomerId = A`; before it reaches `debit`, customer B's request overwrites the shared field with `B`. A's request then debits **B's account** with A's amount. One customer's money moves because of another customer's request.
+2. **Field C:** it is one total for **all** customers, not per customer; `add` followed by assignment is not atomic, so two simultaneous requests can lose an update; it resets to zero on every restart; and with two running instances each has its own total. A daily total belongs in the database, calculated per customer for the Indian calendar day (Log 02, C3) and checked inside the transfer's transaction.
+3. **Field A is safe:** it is `final`, set once at startup, and `Clock` holds no per-request data.
+4. **Fix:** remove fields B and C. Use the customer value only as a local variable or parameter — and in Northstar it comes from the authenticated user, never from the request body (blueprint 5.6). Calculate today's total from the database inside the transaction.
+
+---
+
+### 5.5 Mistakes I made and what they taught me
+
+1. **I could not read the `startedAt` timestamp.** It is ISO 8601; `Z` means UTC, and IST is UTC + 05:30. Lesson: logs and APIs use UTC; convert only for display.
+2. **I did not know why time should come from an injected `Clock`.** Lesson: injected time makes time-based rules testable in milliseconds instead of waiting real hours.
+3. **I skipped the 5.2–5.4 experiments** (marked ⏳). The singleton and lifecycle behaviours are worth seeing with my own eyes before the Phase 0 gate.
+
+---
+
+### 5.6 Open questions
+
+- How does a test replace the real `Clock` bean with a fixed one? (Phase 2.)
+- What does `@Configuration(proxyBeanMethods = false)` change, and when does it matter?
+- How does Spring Boot let in-flight requests finish during a graceful shutdown?
+
+---
+
+### 5.7 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] When to use `@Component` and when to use `@Configuration` + `@Bean`
+- [ ] Why both `@Configuration` and `@Bean` are needed
+- [ ] Why Northstar injects a `Clock` instead of calling `Instant.now()`
+- [ ] How to read an ISO 8601 timestamp, and why Northstar stores UTC
+- [ ] What Spring does with zero, one or two beans of a requested type
+- [ ] `@Primary` vs `@Qualifier`, and which wins
+- [ ] The bean lifecycle and the startup order
+- [ ] When `@PreDestroy` runs and when it does not, and why correctness must never depend on it
+- [ ] Singleton scope, and which fields are safe in a service
+- [ ] How to run and throw away a scratch-branch experiment
+
+
+---
+
+## Assignment 3 summary
+
+### What `main` contains after Assignment 3
+
+```
+src/main/java/com/northstar/bank/
+├── NorthstarBankingPlatformApplication.java   @SpringBootApplication + @ConfigurationPropertiesScan
+└── config/
+    ├── ClockConfig.java                        Clock bean (UTC)
+    ├── NorthstarProperties.java                typed, validated northstar.* settings
+    └── WelcomeLogger.java                      startup summary (CommandLineRunner)
+src/main/resources/
+├── application.yml                             base settings (Initializr's name may be application.yaml)
+└── application-local.yml                       local profile overrides
+src/test/
+├── java/com/northstar/bank/
+│   └── NorthstarBankingPlatformApplicationTests.java   @SpringBootTest + @ActiveProfiles("test")
+└── resources/
+    └── application-test.yml                    test profile overrides
+```
+
+Class names are as generated by Spring Initializr.
+
+### The ideas, one line each
+
+| Step | Idea |
+|---|---|
+| 1 | `SpringApplication.run` prepares configuration, creates beans, starts Tomcat, then reports "Started". |
+| 2 | Beans come from component scanning plus `@Component`; they receive values through constructor injection. |
+| 2 | Configuration lives outside the code; command line beats environment variable beats configuration files. |
+| 3 | Profiles layer `application-{profile}.yml` over `application.yml`, and must be switched on deliberately. |
+| 4 | One immutable, validated record holds all settings; invalid configuration stops the app at startup. |
+| 5 | `@Bean` registers classes I cannot edit; beans are shared singletons, so services must hold no per-request data. |
+
+### Before the Phase 0 gate
+
+The experiments marked ⏳ across Steps 2–5 are still worth running and changing to ✅. The most valuable: the `@Valid` trap (4.5), the YAML typo (4.2), two beans of one type (5.2) and the forced kill (5.3).
