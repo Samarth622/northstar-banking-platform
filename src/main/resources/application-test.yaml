@@ -1,3 +1,11 @@
+spring:
+  config:
+    import: "optional:file:.env[.properties]"
+  datasource:
+    url: "jdbc:postgresql://localhost:5433/northstar"
+    username: northstar_app
+    password: "${NORTHSTAR_DB_PASSWORD}"
+
 northstar:
   bank:
     display-name: Northstar Retail Bank (test)
