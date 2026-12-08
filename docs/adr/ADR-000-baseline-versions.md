@@ -16,7 +16,7 @@ This is a long-running learning project (many months). The goal is to learn the 
 
 ## Options considered
 
-1. **Follow the blueprint versions exactly** (Java 21, Spring Boot 3.5.x, PostgreSQL 18.7).
+1. **Follow the blueprint versions exactly** (Java 21, Spring Boot 4.2.0, PostgreSQL 18.7).
    - Pro: matches the blueprint's examples; large volume of existing tutorials.
    - Con: may start on an older generation with a shorter remaining support window.
 2. **Use the newest stable version of every component.**
@@ -30,7 +30,7 @@ This is a long-running learning project (many months). The goal is to learn the 
 
 **Use the newest stable Spring Boot release with Java 21 (LTS).**
 
-Spring Boot follows option 2 (newest GA release at project generation). Java stays on 21, an LTS release supported by Spring Boot 4.1.2. Moving to Java 25 (the newest LTS) is a candidate future change — see "Review triggers".
+Spring Boot follows option 2 (newest GA release at project generation). Java stays on 21, an LTS release supported by Spring Boot 4.2.0. Moving to Java 25 (the newest LTS) is a candidate future change — see "Review triggers".
 
 PostgreSQL runs in Docker Compose for local development; the project does not depend on a locally installed PostgreSQL server.
 
@@ -39,7 +39,7 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 | Component | Version | Source checked | Compatible with the rest? |
 |-----------|---------|----------------|---------------------------|
 | JDK | 21 — vendor: _(fill in, from `java -version`)_ | `java -version`; startup log line "Starting … using Java 21" | ✅ Offered by Spring Initializr for Spring Boot 4.1.2; build and context-load test pass |
-| Spring Boot | 4.1.2 | `pom.xml` (`spring-boot-starter-parent`); start.spring.io | ✅ GA release |
+| Spring Boot | 4.2.0 | `pom.xml` (`spring-boot-starter-parent`); start.spring.io | ✅ GA release |
 | Spring Security | Managed by Spring Boot BOM (not yet added) | — | Added in Phase 1 |
 | Maven (via Wrapper) | _(fill in, from `.\mvnw.cmd -v`)_ | `.mvn/wrapper/maven-wrapper.properties` | ✅ Builds the project successfully |
 | PostgreSQL (Docker image tag) | `postgres:18.7` | postgresql.org release announcements (18.7: 2026-11-12; 19.0: 2026-11-19); Docker Hub official image | ✅ Starts healthy with Docker Compose |

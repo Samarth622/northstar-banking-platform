@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 0 — Engineering workspace and Java refresh |
 | Started | 2026-12-07 |
-| Status | In progress — Step 1 of 6 complete |
+| Status | In progress — Steps 1–2 of 6 complete |
 
 
 ## Assignment 4 roadmap
@@ -12,7 +12,7 @@
 | Step | What it delivers | Status |
 |---|---|---|
 | 1 | PostgreSQL in Docker | ✅ Done |
-| 2 | Spring Boot connected to the database, password kept out of the repository | Not started |
+| 2 | Spring Boot connected to the database, password kept out of the repository | ✅ Done |
 | 3 | First table created by a Flyway migration | Not started |
 | 4 | Health check with Spring Boot Actuator | Not started |
 | 5 | One sample REST endpoint with the API versioning convention | Not started |
@@ -248,3 +248,174 @@ Tick only when you can explain it out loud without notes.
 - [ ] Why the port is bound to `127.0.0.1`
 - [ ] What the healthcheck and `--wait` do
 - [ ] What `stop`, `down` and `down -v` do to the container and to the data
+
+---
+
+## Step 2: Connect Spring Boot to the database
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-database-connection` |
+| Completed | 2026-12-08 |
+| Time spent | Not recorded |
+
+### 2.1 What I built
+
+- `pom.xml`: `spring-boot-starter-jdbc` and the PostgreSQL driver (`runtime` scope); `-Duser.timezone=UTC` for `spring-boot:run` (`jvmArguments`) and for tests (Surefire `argLine`).
+- `application-local.yml` and `src/test/resources/application-test.yml`: URL and username, the password as `${NORTHSTAR_DB_PASSWORD}`, imported from `.env`:
+
+```yaml
+spring:
+  config:
+    import: "optional:file:.env[.properties]"
+  datasource:
+    url: "jdbc:postgresql://localhost:5433/northstar"
+    username: northstar_app
+    password: "${NORTHSTAR_DB_PASSWORD}"
+```
+
+- `com.northstar.bank.config.DatabaseConnectionCheck` — a **temporary** startup check that runs `SELECT version()` and `SHOW timezone` with `JdbcClient` and logs the result. It will be deleted in Step 4, when the Actuator health check takes over.
+- ADR-009 (the application runs in UTC) and the runbook `docs/runbooks/local-database-troubleshooting.md`.
+
+---
+
+### 2.2 Concepts in my own words
+
+**JDBC and drivers** — JDBC (`java.sql`) is Java's standard API for SQL databases, made mostly of interfaces (`Connection`, `PreparedStatement`, `ResultSet`). Each vendor ships a driver that implements them. JDBC is the standard socket; the driver is the adapter for one database.
+
+**Why the driver has `runtime` scope** — my code uses only the JDBC interfaces. With `runtime` scope the driver is present when the app runs but invisible to the compiler, so I cannot accidentally depend on PostgreSQL-specific classes.
+
+**`DataSource` and connection pool** — opening a connection is slow (network, security handshake, password check). A pool keeps connections open and lends them out. Spring Boot's default pool is HikariCP, which arrived inside `spring-boot-starter-jdbc` without my asking for it.
+
+**Why adding the starter broke startup** — the starter put JDBC classes on the classpath, so `DataSourceAutoConfiguration` **matched** and tried to build a pool, but had no URL: `Failed to configure a DataSource: 'url' attribute is not specified`. The same error as my very first project attempt.
+
+**Spring's own properties** — `spring.datasource.url`, `.username` and `.password` are read by Spring Boot automatically.
+
+**Anatomy of a JDBC URL** — `jdbc:postgresql://localhost:5433/northstar`: `jdbc:` (a JDBC connection), `postgresql:` (which driver — Spring Boot deduces the driver class from this), `//localhost:5433` (host and port), `/northstar` (database).
+
+**Importing `.env` into Spring Boot** — Docker Compose reads `.env` automatically; Spring Boot does not. `spring.config.import: "optional:file:.env[.properties]"` loads it from the working directory; `[.properties]` tells Spring Boot the format because the file has no extension; `optional:` skips it if absent so servers can supply real environment variables instead. Real environment variables override imported files.
+
+**Why the settings live in profiles** — `application.yml` ships everywhere; each environment supplies its own database. A side effect: starting **without** a profile now fails fast (no URL).
+
+**Temporary trade-off for tests** — the `test` profile uses the same Docker database, so tests need Docker running and share data with local runs. Phase 2 replaces this with Testcontainers (a throwaway database per test run).
+
+**Configured is not connected** — the pool opens connections lazily, the first time something asks for one. Before `DatabaseConnectionCheck`, the app started with no `HikariPool` lines at all — a wrong password would not have been noticed.
+
+**`JdbcClient`** — Spring's compact API for SQL, auto-configured as a bean:
+
+```java
+jdbcClient.sql("SELECT version()").query(String.class).single();
+```
+
+`.single()` expects exactly one row and throws otherwise — fail fast instead of guessing.
+
+**Never concatenate values into SQL** — always use parameters:
+
+```java
+jdbcClient.sql("SELECT * FROM customer WHERE email = :email").param("email", email);
+```
+
+A value passed as a parameter can never become SQL, which makes SQL injection impossible.
+
+**The pool from PostgreSQL's side** — `pg_stat_activity` lists live connections. HikariCP's default keeps up to ten connections open and idle, even if the app ran only two queries. Ctrl+C shuts the pool down and closes them.
+
+**Reading a stack trace** — three lines matter: the **first** line (what failed), the **first line from `com.northstar.bank`** (where our code was involved) and the **last `Caused by:`** (why).
+
+---
+
+### 2.3 Problem I hit: `invalid value for parameter "TimeZone": "Asia/Calcutta"`
+
+**Symptom** — the first query failed at startup:
+
+```
+CannotGetJdbcConnectionException: Failed to obtain JDBC Connection
+  at com.northstar.bank.config.DatabaseConnectionCheck.run(DatabaseConnectionCheck.java:24)
+Caused by: org.postgresql.util.PSQLException: FATAL: invalid value for parameter "TimeZone": "Asia/Calcutta"
+```
+
+**Root cause — three things combined:**
+
+1. Java on Windows maps "India Standard Time" to the **legacy** ID `Asia/Calcutta` (the current name is `Asia/Kolkata`, Log 02 C5) — a known OpenJDK bug.
+2. The PostgreSQL JDBC driver asks the database to use the **JVM's default time zone** for each session.
+3. The `postgres:18.7` image is built on a modern Linux without legacy zone aliases, so PostgreSQL rejects the name and refuses the connection.
+
+**Fix** — run every JVM in UTC with `-Duser.timezone=UTC` (ADR-009): `jvmArguments` for `spring-boot:run`, Surefire `argLine` for tests, VM options in IntelliJ, and on the command line for `java -jar`. Afterwards the startup check logged `timezone=UTC`.
+
+**Lessons**
+
+- Fail-fast helped: the problem appeared at startup, with a precise reason, not during a customer request.
+- My (and Claude's) prediction was wrong: we expected the app to *log* an India zone; the database *rejected* it instead. Experiments beat predictions.
+- A dependency on "the machine's default time zone" is a hidden dependency on where the computer is. Northstar removes it.
+
+---
+
+### 2.4 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 2.1 | `dependency:tree` | PostgreSQL driver, HikariCP and `spring-jdbc` present | ✅ Observed (reported as expected) |
+| 2.1 | Run with `local`, no settings | Fails: `Failed to configure a DataSource: 'url' attribute is not specified` | ✅ Observed (reported as expected) |
+| 2.1 | `clean verify` | `contextLoads()` fails for the same reason | ✅ Observed (reported as expected) |
+| 2.1 | `--debug` conditions report | `DataSourceAutoConfiguration matched` | ✅ Observed (reported as expected) |
+| 2.2 | Run with `local` | Starts; no `HikariPool` lines — the pool is lazy | ✅ Observed (reported as expected) |
+| 2.2 | Run without a profile | Fails: no URL | ✅ Observed (reported as expected) |
+| 2.2 | `.env` renamed | Fails: `Could not resolve placeholder 'NORTHSTAR_DB_PASSWORD'` | ✅ Observed (reported as expected) |
+| 2.2 | `clean verify` | Passes | ✅ Observed (reported as expected) |
+| 2.2 | `git grep` for "password" | Only placeholders and `change-me` | ✅ Observed (reported as expected) |
+| 2.3 | First run of `DatabaseConnectionCheck` | Expected an India zone in the log | ✅ Observed: **startup failed** — `invalid value for parameter "TimeZone": "Asia/Calcutta"` (see 2.3) |
+| 2.3 | Run after the UTC fix | `Database connected \| PostgreSQL 18.7 … \| timezone=UTC`; `HikariPool` lines after `Started` | ✅ Observed (reported working) |
+| 2.3 | `pg_stat_activity` while running, then after Ctrl+C | About ten idle connections; none after shutdown | ⏳ Not yet run |
+| 2.3 | `clean verify` after the fix | Passes; the check also runs during the test | ✅ Observed (reported working) |
+| 2.4 | A: database stopped | `Connection to localhost:5433 refused`, almost immediately | ⏳ Not yet run |
+| 2.4 | A: `clean verify` with database stopped | Build fails — tests depend on Docker for now | ⏳ Not yet run |
+| 2.4 | B: wrong password via environment variable | `password authentication failed for user "northstar_app"`; the environment variable beat `.env` | ⏳ Not yet run |
+| 2.4 | B: Docker log | The failed login is recorded, with server-side detail | ⏳ Not yet run |
+| 2.4 | C: port 5432 | Same message as B, from the local Windows PostgreSQL | ⏳ Not yet run |
+| 2.4 | C: Docker log | No new line — a different server rejected us | ⏳ Not yet run |
+| 2.4 | D: database `northstar_typo` | `database "northstar_typo" does not exist` | ⏳ Not yet run |
+
+The diagnosis table from 2.4 is in `docs/runbooks/local-database-troubleshooting.md`.
+
+---
+
+### 2.5 Answers to the thinking questions
+
+**Why is failing without a profile better than starting?** An app without a database cannot do its job; starting anyway would hide the mistake until a request fails.
+
+**Why must the password never be in a profile file?** Profile files in `src/main/resources` are packed into the JAR and stored in Git history. The password comes from `.env` locally and from a real environment variable elsewhere.
+
+**Why does PostgreSQL give the same message for a wrong password and an unknown user?** So that an attacker cannot discover which usernames exist (user enumeration) — the same reasoning as Northstar answering 404 instead of 403 for another customer's account (Log 02, E2). The server log tells them apart; the client never does.
+
+---
+
+### 2.6 Mistakes I made and what they taught me
+
+1. **My project was running Spring Boot 4.2.0** (visible in the stack trace's jar names) while ADR-000 recorded 4.1.2. Lesson: versions change by decision, in their own pull request, with ADR-000 updated — never as a side effect.
+2. **I skipped the 2.4 failure experiments** (marked ⏳). They are exactly the errors I will meet in real incidents; the runbook should be confirmed against my own output.
+
+---
+
+### 2.7 Open questions
+
+- Should the application refuse to start if the JVM default zone is not UTC? (ADR-009 review.)
+- How do Hikari's pool settings (`maximumPoolSize`, `connectionTimeout`) affect a busy banking API? (Phase 10 performance work.)
+- How will Testcontainers give each test run its own database? (Phase 2.)
+- When the first timestamp column is created (Step 3), which PostgreSQL type — `timestamptz` or `timestamp`? (Hint: an `Instant` is a moment.)
+
+---
+
+### 2.8 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] JDBC, drivers, and why the driver uses `runtime` scope
+- [ ] What a connection pool is and why HikariCP keeps connections open
+- [ ] Why adding the JDBC starter made startup fail, using the conditions report
+- [ ] The four parts of a JDBC URL
+- [ ] How the password travels from `.env` to Spring Boot without appearing in YAML
+- [ ] Why a real environment variable overrides `.env`
+- [ ] Why starting the app is not proof of connecting
+- [ ] How `JdbcClient` runs a query, and why values are always passed as parameters
+- [ ] How to read a stack trace in three lines
+- [ ] Why `Asia/Calcutta` broke the connection, and why the fix is UTC
+- [ ] What each error in the runbook means and what to check first
