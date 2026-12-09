@@ -34,6 +34,16 @@ In the stack trace, find:
 | `Schema-validation: missing table […]` / `missing column […]` | An entity's `@Table` or `@Column` name does not match the schema | The entity's annotations vs `\d <table>` | Correct the entity — or, if the schema should change, add a migration |
 | `Schema-validation: wrong column type encountered in column […]` | The Java type does not match the column type (e.g. `Integer` for `numeric`, `String` for `char(3)`) | The `found` / `expecting` parts of the message | Use the matching Java type, or `@JdbcTypeCode` for special SQL types |
 
+## Health check results
+
+| What you see | Meaning | First check | Fix |
+|---|---|---|---|
+| `/actuator/health` and `/actuator/health/readiness` return **503 DOWN**; `/actuator/health/liveness` returns **200 UP** | The application is alive but cannot reach the database | `docker compose ps` | Start the database; health returns to UP by itself |
+| A health request takes about **30 seconds** before answering | HikariCP is waiting for a database connection (default connection timeout) | `docker compose ps` | Same as above |
+| `/actuator/health` shows only `status` (no `components`) | Expected outside the `local` profile: `show-details: never` (ADR-010) | Active profile in the startup log | Use the `local` profile to see details |
+| Any Actuator endpoint other than health returns **404** | Expected: deny by default (ADR-010) | — | Do not expose more endpoints without an ADR update and security rules |
+| Startup log says `Exposing` more than **1** endpoint | Exposure was widened | `management.endpoints.web.exposure.include` in every YAML file | Restore `include: health` |
+
 **Why "password authentication failed" can mean two different things:** PostgreSQL gives the same message whether the password is wrong or the user does not exist, so an attacker cannot learn which usernames are valid (user enumeration). The server log tells the two cases apart; the client never does.
 
 > The messages above are PostgreSQL's, Flyway's, Hibernate's and the driver's standard messages. Confirm each one by running the Step 2.4 failure experiments, and update this table if your output differs.
