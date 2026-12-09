@@ -74,8 +74,8 @@ docker compose up --wait
 # 4. Build and run all tests
 .\mvnw.cmd clean verify
 
-# 5. Run the application (http://localhost:8080)
-.\mvnw.cmd spring-boot:run
+# 5. Run the application with the local profile (http://localhost:8080)
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=local"
 ```
 
 On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.cmd`. Stop the application with Ctrl+C.
@@ -86,7 +86,21 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
 - `.env` holds your local password and is ignored by Git. **Never commit it.**
 - `docker compose stop` or `docker compose down` keeps your data. `docker compose down -v` **deletes all data**.
 
-The application does not use the database yet, and there are no endpoints, so `http://localhost:8080` returns a 404 page. The database connection, Flyway migrations and a health endpoint are added in the next steps.
+**Running the application**
+
+- Always start the application with a profile. Without one there are no database settings, and startup fails on purpose.
+- The JVM must run in UTC ([ADR-009](docs/adr/ADR-009-application-runs-in-utc.md)). The Maven commands above already pass `-Duser.timezone=UTC`. To run the built JAR yourself:
+
+  ```powershell
+  java -Duser.timezone=UTC -jar target\northstar-banking-platform-0.0.1-SNAPSHOT.jar --spring.profiles.active=local
+  ```
+
+- **IntelliJ run configuration:** environment variable `SPRING_PROFILES_ACTIVE=local`, VM option `-Duser.timezone=UTC`, working directory = the repository root (so `.env` is found).
+- At startup, Flyway applies any new database migrations, Hibernate validates the entities against the schema, and the application logs `Database connected | PostgreSQL … | timezone=UTC`.
+- **Tests currently need the Docker database running.** This is temporary; Testcontainers replaces it in Phase 2.
+- There are no endpoints yet, so `http://localhost:8080` returns a 404 page.
+
+Connection, migration and schema-validation problems: see the [local database runbook](docs/runbooks/local-database-troubleshooting.md).
 
 ## Repository layout
 
@@ -104,13 +118,15 @@ northstar-banking-platform/
 ├── .github/            Copilot review agent, skill and local PowerShell script
 ├── src/
 │   ├── main/
-│   │   ├── java/com/northstar/bank/   Application code
+│   │   ├── java/com/northstar/bank/   Application code (config, product, …)
 │   │   └── resources/                 Configuration
+│   │       └── db/migration/          Flyway migrations (V1__…, V2__…)
 │   └── test/
 │       └── java/com/northstar/bank/   Tests
 └── docs/
     ├── adr/            Architecture decision records
     ├── learning-log/   Concept notes, one file per assignment
+    ├── runbooks/       Troubleshooting guides
     └── blueprint/      Project blueprint (design reference)
 ```
 
@@ -120,8 +136,20 @@ Further modules, migrations and delivery files are added as each phase begins.
 
 - [Architecture decision records](docs/adr)
 - [Learning log](docs/learning-log)
+- [Runbooks](docs/runbooks)
 - [Project blueprint](docs/blueprint)
 - [On-demand local code review](docs/deep-code-review-setup.md)
+
+## Database changes
+
+The schema is owned by **Flyway** ([ADR-005](docs/adr/ADR-005-flyway-owns-schema-migrations.md)):
+
+- Every schema or reference-data change is a new file in `src/main/resources/db/migration`, named `V<n>__<description>.sql`.
+- **Never edit or delete a migration that has been applied.** Put corrections in a new migration.
+- Before merging, check that your migration number is still free on `main`.
+- Never create or change tables by hand. Experiments in `psql` go inside `BEGIN; … ROLLBACK;`.
+- Hibernate runs with `ddl-auto=validate`: it checks the entities against the schema and never changes it.
+- To rebuild your local database from the migrations: `docker compose down -v`, then `docker compose up --wait`.
 
 ## Development workflow
 
