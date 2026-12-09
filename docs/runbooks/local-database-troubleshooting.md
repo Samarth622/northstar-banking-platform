@@ -1,4 +1,4 @@
-# Runbook: the application cannot connect to the local database
+# Runbook: local database problems
 
 **Applies to:** local development with Docker Compose PostgreSQL (`localhost:5433`, database `northstar`, user `northstar_app`).
 
@@ -22,6 +22,18 @@ In the stack trace, find:
 | `Could not resolve placeholder 'NORTHSTAR_DB_PASSWORD'` | `.env` missing, or the working directory is not the repository root | `Get-ChildItem -Force -Name .env*`; IntelliJ run configuration → Working directory | Create `.env` from `.env.example`; set the working directory |
 | `Failed to configure a DataSource: 'url' attribute is not specified` | No profile active | The startup line `The following … profiles are active` | Start with the `local` profile |
 
+## Flyway and Hibernate startup errors
+
+| Message (in the last `Caused by:`) | Cause | First check | Fix |
+|---|---|---|---|
+| `Found non-empty schema(s) "public" but no schema history table` | Tables exist that Flyway did not create (made by hand, or left from an experiment) | `\dt` in `psql` | **Local:** `docker compose down -v`, then `docker compose up --wait`. Do **not** use `baselineOnMigrate` — it would mark the database as version 1 and skip V1. |
+| `Migration checksum mismatch for migration version N` | An applied migration file was edited | `git diff` / `git log` for the migration file | Restore the file (`git restore <file>`); put the change in a **new** migration |
+| `Migration … failed! Changes successfully rolled back.` | An SQL error in a new migration; nothing from it was kept or recorded | `Message`, `Position` and `Line` in Flyway's error block | Fix the new migration (allowed: it was never applied) and restart |
+| `SQL State 42703` … `column "Some Text" does not exist` | Text written in `"double quotes"` — SQL reads that as a column name | The values in the migration | Use `'single quotes'` for text values |
+| `Found more than one migration with version N` | Two migration files share a version number (often after merging branches) | `Get-ChildItem src\main\resources\db\migration` | Renumber the migration that has **not** been applied anywhere shared |
+| `Schema-validation: missing table […]` / `missing column […]` | An entity's `@Table` or `@Column` name does not match the schema | The entity's annotations vs `\d <table>` | Correct the entity — or, if the schema should change, add a migration |
+| `Schema-validation: wrong column type encountered in column […]` | The Java type does not match the column type (e.g. `Integer` for `numeric`, `String` for `char(3)`) | The `found` / `expecting` parts of the message | Use the matching Java type, or `@JdbcTypeCode` for special SQL types |
+
 **Why "password authentication failed" can mean two different things:** PostgreSQL gives the same message whether the password is wrong or the user does not exist, so an attacker cannot learn which usernames are valid (user enumeration). The server log tells the two cases apart; the client never does.
 
-> The messages above are PostgreSQL's and the driver's standard messages. Confirm each one by running the Step 2.4 failure experiments, and update this table if your output differs.
+> The messages above are PostgreSQL's, Flyway's, Hibernate's and the driver's standard messages. Confirm each one by running the Step 2.4 failure experiments, and update this table if your output differs.

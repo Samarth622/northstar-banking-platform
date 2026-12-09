@@ -39,11 +39,11 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 | Component | Version | Source checked | Compatible with the rest? |
 |-----------|---------|----------------|---------------------------|
 | JDK | 21 — vendor: _(fill in, from `java -version`)_ | `java -version`; startup log line "Starting … using Java 21" | ✅ Offered by Spring Initializr for Spring Boot 4.1.2; build and context-load test pass |
-| Spring Boot | 4.2.0 | `pom.xml` (`spring-boot-starter-parent`); start.spring.io | ✅ GA release |
+| Spring Boot | 4.2.0 | `pom.xml` (`spring-boot-starter-parent`); startup banner | ✅ Build, tests, PostgreSQL 18.7 connection and Flyway verified on 4.2.0 |
+| Flyway | 12.11.0 — managed by Spring Boot BOM | Startup log; stack-trace jar names | ✅ Migrates and validates on PostgreSQL 18.7 |
 | Spring Security | Managed by Spring Boot BOM (not yet added) | — | Added in Phase 1 |
 | Maven (via Wrapper) | _(fill in, from `.\mvnw.cmd -v`)_ | `.mvn/wrapper/maven-wrapper.properties` | ✅ Builds the project successfully |
 | PostgreSQL (Docker image tag) | `postgres:18.7` | postgresql.org release announcements (18.7: 2026-11-12; 19.0: 2026-11-19); Docker Hub official image | ✅ Starts healthy with Docker Compose |
-| Flyway | Managed by Spring Boot BOM (not yet added) | — | Checked against the PostgreSQL version in Assignment 4 |
 | Docker Engine (developer machine) | 29.9.3 | `docker version` | ✅ Developer tooling, not pinned |
 | Docker Compose plugin (developer machine) | 5.7.1 | `docker compose version` | ✅ Developer tooling, not pinned |
 
@@ -85,3 +85,4 @@ same database; upgrades are deliberate, reviewed changes.
 | 2026-11-17 | Proposed: newest stable versions, provisionally. |
 | 2026-11-23 | Accepted: Spring Boot 4.1.2 with Java 21; version record filled in; Java 25 noted as a review trigger. |
 | 2026-12-07 | PostgreSQL 18.7 chosen and pinned; Docker tooling versions recorded; PostgreSQL 19 added as a review trigger. |
+| 2026-12-09 | Spring Boot upgraded from 4.1.2 to 4.2.0 in commit `6085ebf` without an ADR update; recorded retroactively after verifying build, tests, PostgreSQL 18.7 and Flyway 12.11.0. Flyway version recorded. |

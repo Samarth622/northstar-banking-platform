@@ -4,8 +4,9 @@
 |-------|-------|
 | Phase | 0 — Engineering workspace and Java refresh |
 | Started | 2026-12-07 |
-| Status | In progress — Steps 1–2 of 6 complete |
+| Status | In progress — Steps 1–3 of 6 complete |
 
+> Explanations drafted with Claude. **✅ Observed** = seen on my machine; where I reported a result simply as "working as expected", the **Expected behaviour** column shows exactly what that means. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run.
 
 ## Assignment 4 roadmap
 
@@ -13,7 +14,7 @@
 |---|---|---|
 | 1 | PostgreSQL in Docker | ✅ Done |
 | 2 | Spring Boot connected to the database, password kept out of the repository | ✅ Done |
-| 3 | First table created by a Flyway migration | Not started |
+| 3 | First table created by a Flyway migration | ✅ Done |
 | 4 | Health check with Spring Boot Actuator | Not started |
 | 5 | One sample REST endpoint with the API versioning convention | Not started |
 | 6 | Phase 0 gate: clean-clone check and G0 quiz | Not started |
@@ -419,3 +420,201 @@ Tick only when you can explain it out loud without notes.
 - [ ] How to read a stack trace in three lines
 - [ ] Why `Asia/Calcutta` broke the connection, and why the fix is UTC
 - [ ] What each error in the runbook means and what to check first
+
+---
+
+## Step 3: Flyway, and Hibernate validation
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-flyway` |
+| Completed | 2026-12-09 |
+| Time spent | Not recorded |
+
+### 3.1 What I built
+
+- `pom.xml`: `spring-boot-starter-flyway`, `flyway-database-postgresql` (`runtime`) and `spring-boot-starter-data-jpa`.
+- `V1__create_account_products.sql` — the first real table, in the `product` module:
+
+```sql
+CREATE TABLE account_products (
+    id                  BIGINT        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    product_code        VARCHAR(40)   NOT NULL,
+    name                VARCHAR(100)  NOT NULL,
+    currency            CHAR(3)       NOT NULL,
+    min_opening_amount  NUMERIC(19,2) NOT NULL,
+    active              BOOLEAN       NOT NULL DEFAULT TRUE,
+    created_at          TIMESTAMPTZ   NOT NULL DEFAULT now(),
+
+    CONSTRAINT uq_account_products_product_code UNIQUE (product_code),
+    CONSTRAINT ck_account_products_currency     CHECK (currency = 'INR'),
+    CONSTRAINT ck_account_products_min_opening  CHECK (min_opening_amount >= 0)
+);
+```
+
+- `V2__insert_basic_savings_product.sql` — reference data: `NRB_SAVINGS_BASIC`, "Northstar Basic Savings", INR, minimum opening amount 1000.00.
+- `com.northstar.bank.product.infrastructure.AccountProductEntity` — an `@Immutable` JPA entity mapping the table.
+- Base `application.yml`: `spring.jpa.hibernate.ddl-auto: validate` and `spring.jpa.open-in-view: false`.
+- ADR-005 (Flyway owns schema migrations); ADR-000 updated for Spring Boot 4.2.0 and Flyway 12.11.0; runbook extended.
+
+---
+
+### 3.2 Concepts in my own words
+
+**Why migrations** — the schema must be identical in every environment, and every change must be reviewed, ordered and applied exactly once. Hand-written SQL in `psql` is not repeatable; Hibernate's `update` guesses and is never reviewed.
+
+**How Flyway works**
+
+| Piece | Meaning |
+|---|---|
+| Migration scripts | SQL files in `src/main/resources/db/migration` (copied to `target/classes` by the build) |
+| Naming | `V1__create_account_products.sql` — `V`, version, two underscores, description |
+| `flyway_schema_history` | Flyway's table recording every applied migration: rank, version, description, script, checksum, installed by, installed on, execution time, success |
+| At startup | Applies only new migrations, in version order |
+| Lock | Flyway takes a PostgreSQL advisory lock while migrating, so only one instance migrates at a time |
+
+**The golden rule** — an applied migration is never edited or deleted, because environments where it already ran will never run it again. The checksum detects edits: `Migration checksum mismatch … Applied to database … Resolved locally`. Corrections are new migrations — like ledger reversals. `repair` is for agreed emergencies only.
+
+**Failed migrations roll back completely** — PostgreSQL runs schema changes inside a transaction, so a failing migration leaves nothing behind and is not recorded (`Changes successfully rolled back`). Such a migration may be fixed, because it was never applied.
+
+**Startup order** — Spring Boot makes database beans wait for Flyway (`jdbcClient` depended on `flywayInitializer`), and Hibernate validates only after Flyway has migrated. On an empty database, the reverse order would always fail with "missing table".
+
+**"Applied 1 migration"** — counts the migrations applied in *this* run; `now at version v2` is the current version. A run with nothing new says `Schema "public" is up to date. No migration necessary`.
+
+**A clean database rebuilds itself** — after `docker compose down -v`, the tests' startup applied V1 and V2 in order. This is the Phase 0 gate requirement "Flyway creates schema on a clean database".
+
+**Reference data vs test data** — products every environment needs belong in migrations; fake customers and transactions never do (they would reach production).
+
+**Version clashes** — two branches each adding `V3__…` break startup once merged (more than one migration with version 3). Before merging, check the number is free and renumber the one that has not run anywhere shared. Timestamp versions make clashes rarer but can produce out-of-order migrations, which Flyway rejects by default.
+
+**Designing the table**
+
+| Choice | Why |
+|---|---|
+| `BIGINT GENERATED ALWAYS AS IDENTITY` | Database-generated keys; nobody can insert their own by accident |
+| `UNIQUE (product_code)` | Blueprint 4.10 — enforced by the database even if Java has a bug |
+| `CHECK (currency = 'INR')` | ADR-002 — INR only in the first release |
+| `NUMERIC(19,2)` + `CHECK (>= 0)` | Money is never floating point; no negative minimum |
+| `TIMESTAMPTZ` | An absolute moment, maps to `Instant`; plain `TIMESTAMP` behaves like `LocalDateTime` |
+| Named constraints (`uq_…`, `ck_…`) | Errors name the exact rule that was broken |
+
+**SQL quotes** — `'single quotes'` are text values; `"double quotes"` are identifiers (column or table names).
+
+**Transactions** — `BEGIN` starts one, `COMMIT` makes the changes permanent, `ROLLBACK` undoes everything since `BEGIN`. After an error, PostgreSQL rejects every further command (`current transaction is aborted`) until `ROLLBACK` — so several changes succeed or fail together, which is exactly what money movement needs.
+
+**JPA, Hibernate and Spring Data JPA** — JPA is the Java standard for mapping objects to tables; Hibernate implements it; Spring Data JPA adds repositories on top (Step 5).
+
+**`ddl-auto` values**
+
+| Value | Effect | Northstar |
+|---|---|---|
+| `create` / `create-drop` | Recreates tables, losing data | Never |
+| `update` | Silently adds columns and tables; never renames or removes; not reviewed or recorded | Never |
+| `validate` | Compares entities with the schema; refuses to start on a mismatch | Always |
+| `none` | Nothing | Safe, but no check |
+
+**`open-in-view: false`** — otherwise Spring keeps a database connection open for the whole web request, letting queries run while the response is built, hiding slow queries and holding pool connections longer.
+
+**Entity rules**
+
+- Entities live in the module's `infrastructure` package (blueprint 3.4).
+- An entity cannot be a record: JPA needs a no-argument constructor (`protected`) and non-final fields that Hibernate fills in.
+- Explicit `@Table`/`@Column` names, so renaming a Java field never silently changes the expected column.
+- `@Immutable`: Hibernate never updates these rows — products are reference data managed by migrations.
+- `@JdbcTypeCode(SqlTypes.CHAR)` for `CHAR(3)`; without it Hibernate expects `VARCHAR` and validation fails.
+- Getters only, no setters.
+
+---
+
+### 3.3 Problems I hit
+
+**1. `Found non-empty schema(s) "public" but no schema history table`**
+
+- **Cause:** the database already held a table that Flyway had not created, so Flyway refused to take over.
+- **Fix:** `docker compose down -v` and `docker compose up --wait`; Flyway then built everything.
+- **Not** `baselineOnMigrate`: baseline is for adopting Flyway on an existing (legacy) database; it would have marked the database as version 1, skipped V1 and hidden the problem. Error messages suggest *a* way out, not always the right one.
+
+**2. `SQL State 42703 … column "Northstar Basic Savings" does not exist`**
+
+- **Cause:** the product name was written in double quotes, which SQL treats as a column name.
+- **Fix:** single quotes for text values. V2 had been rolled back and never recorded, so editing it was allowed.
+- **Reading Flyway's error block:** `SQL State` (standard error code), `Message` (the reason), `Position` (character in the statement), `Location` and `Line` (where).
+
+---
+
+### 3.4 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 3.1 | First start with V1 | Schema history created; V1 applied; Flyway before Tomcat | ✅ Observed after resetting the database (problem 1) |
+| 3.1 | `\dt`, `\d account_products` | `account_products` and `flyway_schema_history`; columns and named constraints | ✅ Observed (reported working) |
+| 3.1 | `BEGIN … ROLLBACK` | `count(*)` is 0 afterwards | ✅ Observed (reported working) |
+| 3.1 | Constraint violations | Errors name `ck_…_currency`, `ck_…_min_opening`, `uq_…_product_code`; `current transaction is aborted` | ✅ Observed (reported working) |
+| 3.1 | `clean verify` | `Schema "public" is up to date` | ✅ Observed (reported working) |
+| 3.1 | Any "upgrade recommended" warning for PostgreSQL 18.7 | None expected | ⏳ Not recorded |
+| 3.2 | Read `flyway_schema_history` | One row, V1, `northstar_app`, `success = t` | ✅ Observed (reported working) |
+| 3.2 | Restart | No migration necessary; still one row | ✅ Observed (reported working) |
+| 3.2 | `down -v`, then `clean verify` | Tests pass; V1 installed during the test run | ✅ Observed (reported working) |
+| 3.2 | Broken V2 experiment | Migration failed, rolled back; no table, not recorded | ✅ Observed (reported working) |
+| 3.3 | Edit applied V1 | `Migration checksum mismatch for migration version 1`; database still `varchar(100)` | ✅ Observed: checksum mismatch |
+| 3.3 | `git restore` V1 | Starts again at v1 | ✅ Observed |
+| 3.3 | Apply V2 | `Successfully applied 1 migration … now at version v2` | ✅ Observed (after problem 2) |
+| 3.3 | Product row and history | One product; two history rows in order | ✅ Observed: V1 then V2 |
+| 3.3 | `down -v`, then `clean verify` | Both migrations applied in order | ✅ Observed |
+| 3.4 | Start with JPA | Flyway first, then `Initialized JPA EntityManagerFactory` | ⏳ Order not confirmed — I predicted Hibernate first (wrong) |
+| 3.4 | `@Column(name = "product_cod")` | `Schema-validation: missing column [product_cod]` | ⏳ Validate message not recorded |
+| 3.4 | `Integer minOpeningAmount` | `wrong column type … found [numeric], but expecting [integer]` | ⏳ Validate message not recorded |
+| 3.4 | `@Table(name = "account_product")` | `Schema-validation: missing table [account_product]` | ⏳ Validate message not recorded |
+| 3.4 | No `@JdbcTypeCode(SqlTypes.CHAR)` | Wrong column type: `char`/`bpchar` found, `varchar` expected | ✅ Observed: Hibernate expected `varchar` |
+| 3.4 | `ddl-auto: update` with `product_cod` | Starts; adds a new column beside `product_code`; nothing reviewed or recorded | ✅ Observed: new column created without review |
+
+---
+
+### 3.5 Answers to the thinking questions
+
+**Why migrate before Hibernate validates?** On an empty database, validation would find no tables. Spring Boot runs Flyway first, then Hibernate checks the result.
+
+**Why is `update` forbidden?** It changes the schema without review or history, never renames or removes anything (leaving orphaned columns and tables), cannot migrate data, and lets environments drift apart.
+
+**Why never edit an applied migration?** Environments where it ran will never run it again, so their schemas would silently differ from new ones. The checksum turns that into a startup error.
+
+**How to avoid version clashes?** Check the number is free on `main` before merging; renumber the migration that has not run anywhere shared.
+
+---
+
+### 3.6 Mistakes I made and what they taught me
+
+1. **I left a table in the database from earlier experiments**, so Flyway refused to start. Lesson: the database belongs to Flyway; experiments go inside `BEGIN … ROLLBACK`.
+2. **I wrote text in double quotes** in V2. Lesson: in SQL, single quotes are values, double quotes are names.
+3. **I misread "applied 1 migration"** as the current version. Lesson: it counts this run's migrations; "now at version" is the state.
+4. **I predicted Hibernate runs before Flyway.** The opposite is true and necessary. Lesson: check predictions against the log.
+5. **I recorded what `update` did but not the `validate` messages** (marked ⏳).
+
+---
+
+### 3.7 Open questions
+
+- How are large tables changed without downtime (expand-and-contract migrations)? (Phase 10–11.)
+- Should migrations run at application startup or as a separate deployment step? (ADR-005 review trigger.)
+- How will tests verify migrations against a throwaway database? (Phase 2, Testcontainers.)
+- When does an entity need `@Version` for optimistic locking? (Phase 4 accounts, Phase 6 transfers.)
+
+---
+
+### 3.8 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] Why schema changes go through migrations, not `psql` or `ddl-auto=update`
+- [ ] How Flyway decides what to apply, using `flyway_schema_history`
+- [ ] The golden rule, the checksum, and when `repair` is acceptable
+- [ ] Why a failed migration on PostgreSQL leaves nothing behind
+- [ ] Why Flyway runs before Hibernate, and why database beans wait for it
+- [ ] Why `baselineOnMigrate` was the wrong fix
+- [ ] Reference data vs test data
+- [ ] How to avoid and resolve a migration version clash
+- [ ] Each column and constraint choice in `account_products`
+- [ ] SQL single vs double quotes
+- [ ] `BEGIN`, `COMMIT`, `ROLLBACK`, and an aborted transaction
+- [ ] The `ddl-auto` values, and why Northstar uses `validate`
+- [ ] Why an entity is not a record, and what `@Immutable` and `@JdbcTypeCode` do
