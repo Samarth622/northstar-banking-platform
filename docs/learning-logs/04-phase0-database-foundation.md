@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 0 — Engineering workspace and Java refresh |
 | Started | 2026-12-07 |
-| Status | In progress — Steps 1–3 of 6 complete |
+| Status | In progress — Steps 1–4 of 6 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine; where I reported a result simply as "working as expected", the **Expected behaviour** column shows exactly what that means. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run.
 
@@ -15,7 +15,7 @@
 | 1 | PostgreSQL in Docker | ✅ Done |
 | 2 | Spring Boot connected to the database, password kept out of the repository | ✅ Done |
 | 3 | First table created by a Flyway migration | ✅ Done |
-| 4 | Health check with Spring Boot Actuator | Not started |
+| 4 | Health check with Spring Boot Actuator | ✅ Done |
 | 5 | One sample REST endpoint with the API versioning convention | Not started |
 | 6 | Phase 0 gate: clean-clone check and G0 quiz | Not started |
 
@@ -618,3 +618,139 @@ Tick only when you can explain it out loud without notes.
 - [ ] `BEGIN`, `COMMIT`, `ROLLBACK`, and an aborted transaction
 - [ ] The `ddl-auto` values, and why Northstar uses `validate`
 - [ ] Why an entity is not a record, and what `@Immutable` and `@JdbcTypeCode` do
+
+---
+
+## Step 4: The health check
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-health-check` |
+| Completed | 2026-12-09 |
+| Time spent | Not recorded |
+
+### 4.1 What I built
+
+- `pom.xml`: `spring-boot-starter-actuator`.
+- Base `application.yml`:
+
+```yaml
+management:
+  endpoints:
+    access:
+      default: none
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      access: read-only
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+```
+
+- `application-local.yml`: `management.endpoint.health.show-details: always`.
+- Removed the temporary `DatabaseConnectionCheck`; the `db` health indicator replaces it.
+- ADR-010 (health checks and Actuator exposure); runbook and README updated.
+
+---
+
+### 4.2 Concepts in my own words
+
+**Why a health endpoint** — the startup check looked at the database once and only wrote a log line. Load balancers, container platforms and monitoring need to ask "are you healthy?" at any moment, over HTTP.
+
+**Actuator and health indicators** — Actuator adds production-ready endpoints. `/actuator/health` combines indicators: `db` (borrows a pooled connection and validates it), `diskSpace`, `ping`. Spring Boot adds `db` automatically because a `DataSource` exists.
+
+**HTTP status follows health** — `UP` answers `200`; `DOWN` answers `503`. The response uses an Actuator-specific JSON media type.
+
+**Reacting to failure vs crashing** — when the database went down while the app was running, the app stayed up, reported `503 DOWN`, and returned to `200 UP` by itself once the database came back. At startup, by contrast, the app cannot start without the database (Flyway must migrate first).
+
+**Why a health request can be slow** — with the database down, HikariCP waits up to its connection timeout (30 seconds by default) before giving up.
+
+**Health details** — details reveal the database product, the validation method, and disk size, free space and path: useful to developers and to attackers. `show-details`: `never` (base, every environment), `always` (`local` only), `when-authorized` (staff, from Phase 1).
+
+**Liveness vs readiness**
+
+| | Liveness — "are you alive?" | Readiness — "can you serve requests now?" |
+|---|---|---|
+| If DOWN | The platform restarts the instance | The load balancer stops routing traffic to it |
+| Includes the database? | No | Yes (Northstar needs it for almost every request) |
+| Endpoint | `/actuator/health/liveness` | `/actuator/health/readiness` |
+
+With the database in liveness, an outage would restart every instance again and again (a **restart storm**), fixing nothing and adding load when the database recovers. During a graceful shutdown, readiness goes DOWN first so traffic can drain.
+
+**Two locks on Actuator** — **access** decides whether an endpoint exists and what it may do (`none`, `read-only`, `unrestricted`); **exposure** decides whether it is reachable over HTTP. Northstar denies by default on both. Even when `env` was added to the exposure list by mistake, it stayed unreachable, because access was `none` — defense in depth. Spring Security will add a third lock in Phase 1.
+
+**What one exposed endpoint leaks** — `/actuator/env/NORTHSTAR_DB_PASSWORD` showed that the property exists and that it is loaded from `.env`, even with the value masked; `show-values: always` revealed the password itself.
+
+**Explicit beats default** — defaults can change between versions and are invisible in reviews; writing `include: health` makes the decision reviewable.
+
+**Unknown properties are ignored silently** — a typo in a property name has no effect and gives no warning, so every security setting needs a test that proves it works (Step 4.3, Check D).
+
+---
+
+### 4.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 4.1 | Startup log | `Exposing 1 endpoint beneath base path '/actuator'` | ✅ Observed (reported as expected) |
+| 4.1 | `GET /actuator` | Links for health only | ✅ Observed (reported as expected) |
+| 4.1 | `GET /actuator/health` | `200`, Actuator JSON media type, `{"status":"UP"}` | ✅ Observed (reported as expected) |
+| 4.1 | `GET /actuator/env` | `404` | ✅ Observed (reported as expected) |
+| 4.1 | Database stopped while running | App stays up; `503 DOWN`, possibly after ~30 s; Hikari warnings; back to `200 UP` after restart | ✅ Observed (reported as expected) |
+| 4.2 | Health with details (`local`) | Components `db`, `diskSpace`, `ping`, `livenessState`, `readinessState`; `db` shows the database product | ✅ Observed (reported as expected) |
+| 4.2 | `show-details=never` from the command line | Only the status (and the group names) | ✅ Observed (reported as expected) |
+| 4.2 | Liveness and readiness | Liveness: `livenessState`; readiness: `readinessState` and `db` | ✅ Observed (reported as expected) |
+| 4.2 | Database stopped | Liveness `200 UP`; readiness `503 DOWN`; overall `503 DOWN` | ✅ Observed (reported as expected) |
+| 4.3 | Expose `env` | Password property masked; sources show `.env` | ✅ Observed (reported as expected) |
+| 4.3 | `show-values: always` | Real password visible (not recorded anywhere) | ✅ Observed (reported as expected) |
+| 4.3 | Lockdown | Index lists only health; readiness `200 UP` | ✅ Observed (reported as expected) |
+| 4.3 | Expose `env` again after lockdown | Still `404` — access lock holds | ✅ Observed (reported as expected) |
+| 4.4 | After removing `DatabaseConnectionCheck` | App starts; no `Database connected` line; readiness `UP`; tests pass | ✅ Verified before merging |
+
+---
+
+### 4.4 Answers to the thinking questions
+
+**Which behaviour helps a load balancer more — crashing or reporting?** Reporting. A crashed instance cannot recover by itself; an instance reporting `503` is taken out of rotation and put back automatically when it is healthy.
+
+**What would an attacker learn from health details?** The database product and how connections are validated, the disk layout and path, and free space — enough to narrow an attack.
+
+**Why must the database stay out of liveness?** A shared database outage would make the platform restart every instance repeatedly, which cannot fix the database and creates a reconnection surge when it recovers.
+
+---
+
+### 4.5 Mistakes I made and what they taught me
+
+1. **I reported every check as "working as expected" without the actual output.** The results are probably right, but my learning log has expected outputs where my own evidence should be. Lesson: paste at least the status line of each `curl` — evidence is what makes a log trustworthy.
+
+---
+
+### 4.6 Open questions
+
+- How will Spring Security protect Actuator, and which role may see health details? (Phase 1.)
+- Should management endpoints use a separate port (`management.server.port`)? (Phase 11.)
+- How should probe timeouts relate to HikariCP's connection timeout? (Phase 10–11.)
+- Which metrics should Northstar publish, and how are they exposed safely? (Phase 11.)
+
+---
+
+### 4.7 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] Why a health endpoint is better than a one-time startup check
+- [ ] What health indicators are and where `db` comes from
+- [ ] How `UP`/`DOWN` map to HTTP status codes
+- [ ] Why the app stays up when the database fails at runtime but cannot start without it
+- [ ] Why a health request can take 30 seconds
+- [ ] What `show-details` reveals and Northstar's policy for it
+- [ ] Liveness vs readiness, and why the database is only in readiness
+- [ ] What a restart storm is
+- [ ] Access vs exposure, and why Northstar uses both
+- [ ] What `env` revealed, even with values masked
+- [ ] Why unknown property names are dangerous for security settings

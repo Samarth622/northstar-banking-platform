@@ -96,11 +96,23 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
   ```
 
 - **IntelliJ run configuration:** environment variable `SPRING_PROFILES_ACTIVE=local`, VM option `-Duser.timezone=UTC`, working directory = the repository root (so `.env` is found).
-- At startup, Flyway applies any new database migrations, Hibernate validates the entities against the schema, and the application logs `Database connected | PostgreSQL … | timezone=UTC`.
+- At startup, Flyway applies any new database migrations and Hibernate validates the entities against the schema.
 - **Tests currently need the Docker database running.** This is temporary; Testcontainers replaces it in Phase 2.
 - There are no endpoints yet, so `http://localhost:8080` returns a 404 page.
 
-Connection, migration and schema-validation problems: see the [local database runbook](docs/runbooks/local-database-troubleshooting.md).
+**Health check** ([ADR-010](docs/adr/ADR-010-health-checks-and-actuator-exposure.md))
+
+```powershell
+curl.exe -i http://localhost:8080/actuator/health             # overall status
+curl.exe -i http://localhost:8080/actuator/health/liveness    # is the process alive?
+curl.exe -i http://localhost:8080/actuator/health/readiness   # can it serve requests? (includes the database)
+```
+
+- `200` with `UP` means healthy; `503` with `DOWN` means not healthy. If the database is down, readiness is `DOWN` while liveness stays `UP`.
+- The `local` profile shows health details; every other environment shows only the status.
+- Health is the only Actuator endpoint. Every other endpoint is switched off and unreachable by design.
+
+Connection, migration, schema-validation and health problems: see the [local database runbook](docs/runbooks/local-database-troubleshooting.md).
 
 ## Repository layout
 
