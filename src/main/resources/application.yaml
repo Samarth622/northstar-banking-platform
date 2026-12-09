@@ -3,6 +3,10 @@ spring:
     name: northstar-banking-platform
   profiles:
     active: local
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
 
 northstar:
   bank:
