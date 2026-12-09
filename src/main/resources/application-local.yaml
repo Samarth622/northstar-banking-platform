@@ -6,6 +6,11 @@ spring:
     username: northstar_app
     password: "${NORTHSTAR_DB_PASSWORD}"
 
+management:
+  endpoint:
+    health:
+      show-details: always
+
 northstar:
   bank:
     display-name: Northstar Retail Bank (local)
