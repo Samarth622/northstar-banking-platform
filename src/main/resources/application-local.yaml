@@ -11,6 +11,10 @@ management:
     health:
       show-details: always
 
+logging:
+  level:
+    org.hibernate.SQL: debug
+
 northstar:
   bank:
     display-name: Northstar Retail Bank (local)
