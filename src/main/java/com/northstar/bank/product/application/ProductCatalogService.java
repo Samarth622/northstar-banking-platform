@@ -1,0 +1,42 @@
+package com.northstar.bank.product.application;
+
+import com.northstar.bank.product.infrastructure.AccountProductEntity;
+import com.northstar.bank.product.infrastructure.AccountProductRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+
+@Service 
+@Transactional(readOnly = true)
+public class ProductCatalogService {
+    
+    private final AccountProductRepository repository;
+
+    public ProductCatalogService(AccountProductRepository repository) {
+        this.repository = repository;
+    }
+    
+    public List<ProductSummary> listActiveProducts() {
+        return repository.findByActiveTrueOrderByProductCodeAsc()
+               .stream()
+               .map(ProductCatalogService::toSummary)
+               .toList();
+    }
+    
+    public Optional<ProductSummary> findActiveProduct(String productCode) {
+        return repository.findByProductCodeAndActiveTrue(productCode)
+               .map(ProductCatalogService::toSummary);
+    }
+    
+    private static ProductSummary toSummary(AccountProductEntity entity) {
+        return new ProductSummary(
+            entity.getProductCode(),
+            entity.getName(),
+            entity.getCurrency(),
+            entity.getMinOpeningAmount()
+        );
+    }
+
+}
