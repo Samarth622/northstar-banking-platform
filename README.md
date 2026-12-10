@@ -98,7 +98,7 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
 - **IntelliJ run configuration:** environment variable `SPRING_PROFILES_ACTIVE=local`, VM option `-Duser.timezone=UTC`, working directory = the repository root (so `.env` is found).
 - At startup, Flyway applies any new database migrations and Hibernate validates the entities against the schema.
 - **Tests currently need the Docker database running.** This is temporary; Testcontainers replaces it in Phase 2.
-- There are no endpoints yet, so `http://localhost:8080` returns a 404 page.
+- `http://localhost:8080/` itself has no page; the API lives under `/api/v1` (see [API](#api)).
 
 **Health check** ([ADR-010](docs/adr/ADR-010-health-checks-and-actuator-exposure.md))
 
@@ -137,6 +137,7 @@ northstar-banking-platform/
 │       └── java/com/northstar/bank/   Tests
 └── docs/
     ├── adr/            Architecture decision records
+    ├── api/            API contracts (one file per resource and version)
     ├── learning-log/   Concept notes, one file per assignment
     ├── runbooks/       Troubleshooting guides
     └── blueprint/      Project blueprint (design reference)
@@ -151,6 +152,24 @@ Further modules, migrations and delivery files are added as each phase begins.
 - [Runbooks](docs/runbooks)
 - [Project blueprint](docs/blueprint)
 - [On-demand local code review](docs/deep-code-review-setup.md)
+
+## API
+
+Base path: `/api/v1`. Every endpoint has a contract in [docs/api](docs/api), written and reviewed before the code.
+
+| Method | Path | Purpose | Contract |
+|---|---|---|---|
+| `GET` | `/api/v1/products` | List active savings products | [products-v1](docs/api/products-v1.md) |
+| `GET` | `/api/v1/products/{productCode}` | Read one active product | [products-v1](docs/api/products-v1.md) |
+
+```powershell
+curl.exe -i http://localhost:8080/api/v1/products
+curl.exe -i http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
+```
+
+- Money is a decimal string with exactly two places (`"1000.00"`), always with its `currency`. Never a JSON number.
+- Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code`, for example `RESOURCE_NOT_AVAILABLE`.
+- Responses never contain JPA entities, internal database IDs, stack traces or SQL.
 
 ## Database changes
 
