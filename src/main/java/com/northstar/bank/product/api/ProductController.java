@@ -1,8 +1,10 @@
 package com.northstar.bank.product.api;
 
 import com.northstar.bank.product.application.ProductCatalogService;
+import com.northstar.bank.shared.error.ResourceNotAvailableException;
 
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -26,6 +28,13 @@ public class ProductController {
             .toList();
             
         return new ProductListResponse(items);
+    }
+    
+    @GetMapping("/{productCode}")
+    public ProductResponse getProduct(@PathVariable  String productCode){
+        return catalogService.findActiveProduct(productCode)
+            .map(ProductResponse::from)
+            .orElseThrow(() -> new ResourceNotAvailableException("The requested product is not available"));
     }
 
 }
