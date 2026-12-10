@@ -4,9 +4,8 @@
 |-------|-------|
 | Phase | 0 — Engineering workspace and Java refresh |
 | Started | 2026-12-07 |
-| Status | In progress — Steps 1–5 of 6 complete |
+| Status | Complete — Phase 0 gate: passed |
 
-> Explanations drafted with Claude. **✅ Observed** = seen on my machine; where I reported a result simply as "working as expected", the **Expected behaviour** column shows exactly what that means. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run.
 
 ## Assignment 4 roadmap
 
@@ -17,7 +16,7 @@
 | 3 | First table created by a Flyway migration | ✅ Done |
 | 4 | Health check with Spring Boot Actuator | ✅ Done |
 | 5 | One sample REST endpoint with the API versioning convention | ✅ Done |
-| 6 | Phase 0 gate: clean-clone check and G0 quiz | Not started |
+| 6 | Phase 0 gate: clean-clone check and G0 quiz | ✅ Passed (see `docs/phase-reviews/phase-0-review.md`) |
 
 ---
 
@@ -914,3 +913,73 @@ Tick only when you can explain it out loud without notes.
 - [ ] Transaction isolation, with the debit/credit example
 - [ ] Problem Details, the stable `code`, and why the detail never echoes input
 - [ ] Why the SQL injection attempt failed
+
+---
+
+## Step 6: The Phase 0 gate
+
+| Field | Value |
+|-------|-------|
+| Branch | `docs/e00-phase0-gate` |
+| Completed | 2026-12-10 |
+| Release | `v0.1.0` |
+
+### 6.1 The clean-clone check
+
+**Why** — my own folder hides helpers a new teammate does not have (`.env`, `target/`, IDE settings, a migrated database). The honest test is to clone into a new folder and follow only the README.
+
+**Two Docker traps**
+
+- `name: northstar` makes every folder share one container and volume, so the old database had to be removed first (`docker compose down -v`) or the clone would reuse it.
+- `POSTGRES_PASSWORD` is applied only when an empty volume is first initialized; changing `.env` later changes nothing. After the check, the clone's volume was removed so my original password works again.
+
+**Result** — all G0 build, start, migration, health and endpoint checks self-reported as passing; no README gaps reported; output not recorded.
+
+### 6.2 Index refresh
+
+**Index** — a separate sorted structure (usually a B-tree) pointing to rows, so PostgreSQL can jump to matching rows (index scan) instead of reading every row (sequential scan). It speeds reads but costs time on every write and disk space — so index only for known queries and validate with `EXPLAIN (ANALYZE, BUFFERS)` (blueprint 4.10).
+
+**Automatic indexes** — every primary key and every `UNIQUE` constraint gets one (`account_products_pkey`, `uq_account_products_product_code`).
+
+**`EXPLAIN`** — shows the planned access path with estimated costs; `ANALYZE` runs the query and adds actual time and rows; `BUFFERS` adds pages read.
+
+**The planner chooses by estimated cost** — on a one-row table, a sequential scan is cheaper than an index, so an existing index is ignored.
+
+| Experiment (inside `BEGIN … ROLLBACK`) | Expected | Result |
+|---|---|---|
+| `\d account_products` | Two indexes: primary key and `uq_account_products_product_code` | ⏳ Not recorded |
+| Lookup by code on one row | `Seq Scan` | ⏳ Not recorded |
+| 100,000 synthetic rows, lookup by code | `Index Scan`, well under 1 ms | ⏳ Not recorded |
+| Same rows, lookup by name | `Seq Scan`, about 99,999 rows removed by filter | ⏳ Not recorded |
+| `CREATE INDEX` on name, same lookup | `Index Scan`, much faster | ⏳ Not recorded |
+| `ROLLBACK` | Rows and index gone — even schema changes roll back | ⏳ Not recorded |
+
+**Design answers**
+
+- Not every column gets an index: each index slows every write, takes space, and helps only queries that use it.
+- "An account's transactions, newest first" needs a composite index `(account_id, created_at DESC)`.
+- An index on `active` is not worth it when almost every product is active: it would not narrow the search.
+
+### 6.3 The G0 quiz and written explanations
+
+| Part | Result |
+|---|---|
+| Quiz (15 questions, pass mark 12) | ✅ 13/15 — passed |
+| Written: dependency injection, bean lifecycle, configuration properties, database transaction | ✅ Completed (self-reported); text not recorded here |
+
+### 6.4 Gate result
+
+**Passed.** Code requirements are met (self-reported) and the G0 quiz scored 13/15 against a pass mark of 12. The open actions (A2–A4) and the retrospective are in `docs/phase-reviews/phase-0-review.md`.
+
+---
+
+## Assignment 4 summary
+
+| Step | Delivered |
+|---|---|
+| 1 | PostgreSQL 18.7 in Docker Compose, localhost-only on 5433, password in `.env` |
+| 2 | JDBC connection, password imported from `.env`, JVM in UTC (ADR-009), runbook |
+| 3 | Flyway V1/V2, `account_products` with named constraints, JPA entity, `ddl-auto=validate` (ADR-005) |
+| 4 | Actuator health with liveness/readiness, deny-by-default exposure (ADR-010) |
+| 5 | Contract-first `GET /api/v1/products` and `/{productCode}`, Problem Details |
+| 6 | Clean-clone check, index refresh, G0 gate passed (quiz 13/15), `v0.1.0` |

@@ -22,8 +22,8 @@ The system starts as a **modular monolith**. Selected modules may be extracted i
 
 | Phase | Focus | Gate | Status |
 |------:|-------|------|--------|
-| 0 | Engineering workspace and Java refresh | G0 | In progress |
-| 1 | Spring Security fundamentals | G1 | Not started |
+| 0 | Engineering workspace and Java refresh | G0 | Complete — passed ([review](docs/phase-reviews/phase-0-review.md)) |
+| 1 | Spring Security fundamentals | G1 | Next |
 | 2 | JUnit, Mockito and testing foundation | G2 | Not started |
 | 3 | Customer identity and simulated onboarding | G3 | Not started |
 | 4 | Product catalogue and account lifecycle | G4 | Not started |
@@ -139,6 +139,7 @@ northstar-banking-platform/
     ├── adr/            Architecture decision records
     ├── api/            API contracts (one file per resource and version)
     ├── learning-log/   Concept notes, one file per assignment
+    ├── phase-reviews/  Gate records and retrospectives, one per phase
     ├── runbooks/       Troubleshooting guides
     └── blueprint/      Project blueprint (design reference)
 ```
@@ -150,6 +151,7 @@ Further modules, migrations and delivery files are added as each phase begins.
 - [Architecture decision records](docs/adr)
 - [Learning log](docs/learning-log)
 - [Runbooks](docs/runbooks)
+- [Phase reviews](docs/phase-reviews)
 - [Project blueprint](docs/blueprint)
 - [On-demand local code review](docs/deep-code-review-setup.md)
 
