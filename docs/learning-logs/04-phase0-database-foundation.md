@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 0 — Engineering workspace and Java refresh |
 | Started | 2026-12-07 |
-| Status | In progress — Steps 1–4 of 6 complete |
+| Status | In progress — Steps 1–5 of 6 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine; where I reported a result simply as "working as expected", the **Expected behaviour** column shows exactly what that means. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run.
 
@@ -16,7 +16,7 @@
 | 2 | Spring Boot connected to the database, password kept out of the repository | ✅ Done |
 | 3 | First table created by a Flyway migration | ✅ Done |
 | 4 | Health check with Spring Boot Actuator | ✅ Done |
-| 5 | One sample REST endpoint with the API versioning convention | Not started |
+| 5 | One sample REST endpoint with the API versioning convention | ✅ Done |
 | 6 | Phase 0 gate: clean-clone check and G0 quiz | Not started |
 
 ---
@@ -754,3 +754,163 @@ Tick only when you can explain it out loud without notes.
 - [ ] Access vs exposure, and why Northstar uses both
 - [ ] What `env` revealed, even with values masked
 - [ ] Why unknown property names are dangerous for security settings
+
+---
+
+## Step 5: The first REST endpoint
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e00-products-endpoint` |
+| Completed | 2026-12-10 |
+| Time spent | Not recorded |
+
+### 5.1 What I built
+
+| Layer | Package | Classes |
+|---|---|---|
+| Contract | `docs/api` | `products-v1.md` — written and committed before any code |
+| api | `com.northstar.bank.product.api` | `ProductController`, `ProductResponse`, `ProductListResponse` |
+| application | `com.northstar.bank.product.application` | `ProductCatalogService`, `ProductSummary` |
+| infrastructure | `com.northstar.bank.product.infrastructure` | `AccountProductRepository` (read-only), `AccountProductEntity` (Step 3) |
+| shared | `com.northstar.bank.shared.error` | `ResourceNotAvailableException`, `ApiExceptionHandler` |
+
+Endpoints: `GET /api/v1/products` and `GET /api/v1/products/{productCode}`. Configuration: `spring.mvc.problemdetails.enabled: true` (base); `logging.level.org.hibernate.SQL: debug` (`local` only).
+
+```json
+{
+  "items": [
+    {
+      "productCode": "NRB_SAVINGS_BASIC",
+      "name": "Northstar Basic Savings",
+      "currency": "INR",
+      "minOpeningAmount": "1000.00"
+    }
+  ]
+}
+```
+
+---
+
+### 5.2 Concepts in my own words
+
+**Contract-first** — the API contract (URLs, JSON shapes, status codes, errors) is a promise to clients; changing it breaks them. It is designed and reviewed before the code, and committed separately.
+
+**Design decisions**
+
+| Decision | Why |
+|---|---|
+| `/api/v1/products` | `/api` separates the business API from `/actuator`; `v1` is the major version; plural noun, no verbs |
+| `productCode`, never the database `id` | Stable across environments (IDs were regenerated after `down -v`, the code was not) and does not reveal internal details |
+| `{"items": [...]}` envelope | An object can gain fields later (`nextCursor`) without breaking clients; a bare array cannot |
+| Money as `"1000.00"` with `currency` | Clients parse JSON numbers as floating point (`0.1 + 0.2`), and numbers lose their scale (`1000.00` → `1000`) |
+| Only code, name, currency, amount | Everything exposed must be supported forever; `id`, `active`, `createdAt` are internal |
+| Inactive or unknown → same 404 | Reveals nothing about withdrawn products |
+| Empty catalogue → `200` with `[]` | The collection exists; `404` means the URL does not exist |
+| Not paginated (documented exception) | Small, bounded reference data; the envelope keeps pagination possible |
+
+**Compatibility** — adding optional fields or endpoints is fine in v1. Renaming, removing or changing a field's type is breaking: either add the new field beside the old one and deprecate, or publish `/api/v2` while v1 keeps working.
+
+**Layer responsibilities**
+
+| Layer | Job | Never |
+|---|---|---|
+| api | URLs, status codes, JSON, money formatting | Business rules; returning entities |
+| application | The use case, inside a transaction | HTTP or JSON concerns |
+| infrastructure | Entity and repository | Being called directly by a controller |
+
+**Spring Data derived queries** — the repository is an interface; Spring generates the implementation at startup and reads method names as queries (`findByActiveTrueOrderByProductCodeAsc` → `WHERE active ORDER BY product_code`). Names use **Java field names**, not column names; mistakes fail at startup.
+
+**Read-only repository** — extending `Repository<…>` instead of `JpaRepository<…>` exposes only the declared methods: no `save`, no `delete`. The application cannot change reference data.
+
+**`@Transactional(readOnly = true)`** on the service — the application layer owns the transaction (blueprint 3.5); read-only skips Hibernate's change checks and rejects accidental writes. It works through Spring's proxy. Import Spring's annotation (`org.springframework.transaction.annotation`), not `jakarta.transaction`, which has no `readOnly`.
+
+**Mapping inside the transaction** — the service returns `ProductSummary` records, so the controller never sees a JPA entity, and nothing tries to load lazily after the transaction has ended (`open-in-view: false`).
+
+**DTOs** — records whose components are exactly the contract's fields. `setScale(2, RoundingMode.UNNECESSARY)` asserts two decimals (throws instead of rounding); `toPlainString()` avoids scientific notation; `List.copyOf` in a compact constructor keeps the list immutable.
+
+**Controller annotations** — `@RestController` (return values become JSON), `@RequestMapping` (base path), `@GetMapping` (method and sub-path), `@PathVariable` (a URL segment as a parameter).
+
+**HTTP details** — `405 Method Not Allowed` comes with an `Allow` header listing permitted methods. `Keep-Alive` / `Connection` mean the TCP connection is reused (HTTP/1.1 persistent connections).
+
+**Transaction isolation** — an uncommitted change is visible only inside its own transaction; the application's connections did not see an uncommitted `UPDATE`. Without isolation, others could see a transfer's debit before its credit — money that seems to vanish.
+
+**Problem Details (RFC 9457)** — one error shape for every client: `type`, `title`, `status`, `detail`, `instance`, content type `application/problem+json`. `spring.mvc.problemdetails.enabled` makes Spring's own errors use it; Spring Boot already hides stack traces and exception messages by default.
+
+**Central error handling** — `ResourceNotAvailableException` (unchecked) plus one `@RestControllerAdvice` that turns it into a 404 with the stable `code` `RESOURCE_NOT_AVAILABLE`. They live in `shared.error` because "not available" means the same in every module; `shared` stays tiny. The exception message reaches clients, so it never echoes input or internal details.
+
+**SQL injection is impossible with parameters** — the product code `NRB' OR '1'='1` returned a normal 404: Spring Data sends the value separately (a `?` in the SQL), so it can never become part of the SQL.
+
+**SQL logging** — `org.hibernate.SQL: debug` only in `local`: in shared environments it is noisy and can expose personal data.
+
+---
+
+### 5.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 5.2 | Start with the repository and service | Starts; Spring generates the repository and checks method names | ✅ Implied (5.3 worked) |
+| 5.2 | Typo `findByActivTrue…` | Fails at startup: `No property 'activ' found …`, with a suggestion | ⏳ Not recorded |
+| 5.2 | Column name `findByProduct_code…` | Fails at startup: `_` read as a nested property (`product`) | ⏳ Not recorded |
+| 5.3 | `GET /api/v1/products` | `200`, `application/json`, body exactly as the contract | ✅ Observed |
+| 5.3 | SQL log | One `select … where … active … order by … product_code` per request | ✅ Observed |
+| 5.3 | Browser | JSON shown | ⏳ Not recorded |
+| 5.3 | `POST /api/v1/products` | `405`, `Allow: GET` | ⏳ My result showed `200` — the request most likely went out as a `GET` |
+| 5.3 | `GET /api/v1/productz` | `404`, Spring Boot's own error JSON | ⏳ My result showed `200` — the URL most likely lacked the `z` |
+| 5.3 | Uncommitted `UPDATE … active = false` | Product still listed — isolation | ✅ Observed |
+| 5.4 | Errors before Problem Details | `405`/`404` with `timestamp`, `status`, `error`, `path` | ⏳ Not recorded |
+| 5.4 | Errors after Problem Details | `application/problem+json` with `type`, `title`, `status`, `detail`, `instance` | ⏳ Not recorded |
+| 5.4 | `GET /api/v1/products/NRB_SAVINGS_BASIC` | `200`, single-product example | ⏳ Not recorded |
+| 5.4 | `GET /api/v1/products/NRB_UNKNOWN` | `404` Problem Details with `code: RESOURCE_NOT_AVAILABLE`, matching the contract | ✅ Observed |
+| 5.4 | Lower-case code | `404` (codes are case-sensitive) | ✅ Observed |
+| 5.4 | `NRB' OR '1'='1` | `404`; SQL shows `?` | ✅ Observed: `404` (SQL log not recorded) |
+| 5.4 | Amount as `BigDecimal` | Raw JSON `1000.00`; PowerShell reads `1000` | ⏳ Not recorded |
+| 5.4 | Browser console | `1000` and `0.30000000000000004` | ⏳ Not recorded |
+
+---
+
+### 5.4 Answers to the thinking questions
+
+**Why return `ProductSummary`, not the entity?** Layer boundaries (the controller never depends on persistence) and safety (no lazy loading after the transaction ends with `open-in-view: false`).
+
+**What if `jakarta.transaction.Transactional` were imported?** No `readOnly` option exists there, so the read-only hint and its protection would be lost.
+
+**Why is isolation essential for a bank?** Partial work (a debit without its credit) must never be visible to anyone; only committed, complete changes are.
+
+---
+
+### 5.5 Mistakes I made and what they taught me
+
+1. **My first answers on the contract were incomplete** — "JSON is best practice" missed extensibility; "security" missed stability; v2 was about breaking clients, not about problems. Lesson: for every design choice, name the concrete failure it prevents.
+2. **Two error checks returned `200`** because the request differed from the instructions (method or URL). Lesson: copy commands exactly, and read the status line first.
+3. **Several checks are marked ⏳**, including the money-as-number proof.
+
+---
+
+### 5.6 Open questions
+
+- Unexpected exceptions still use Spring Boot's default error body. Add a catch-all `INTERNAL_ERROR` handler that logs the exception and returns a `traceId` (with observability, Phase 11, or earlier).
+- Spring Framework 7 has built-in API versioning; is it better than a path prefix for Northstar?
+- Generate an OpenAPI document from the code and keep it in sync (blueprint 6.10).
+- Are products public, or only for authenticated customers? (Phase 1.)
+- How are controllers tested without a running server? (Phase 2: MockMvc.)
+
+---
+
+### 5.7 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] Why the contract is written and reviewed before the code
+- [ ] Each design decision in the products contract, and the failure it prevents
+- [ ] Two reasons money is a JSON string
+- [ ] Which API changes are breaking, and how to handle them
+- [ ] What each layer does and must never do
+- [ ] How Spring Data turns a method name into SQL, and why names are Java field names
+- [ ] Why the repository extends `Repository`, not `JpaRepository`
+- [ ] What `@Transactional(readOnly = true)` does, and which import to use
+- [ ] Why the service maps to `ProductSummary` inside the transaction
+- [ ] What `setScale(2, UNNECESSARY)` and `toPlainString()` protect against
+- [ ] Transaction isolation, with the debit/credit example
+- [ ] Problem Details, the stable `code`, and why the detail never echoes input
+- [ ] Why the SQL injection attempt failed

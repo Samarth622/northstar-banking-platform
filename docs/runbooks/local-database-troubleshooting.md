@@ -32,6 +32,7 @@ In the stack trace, find:
 | `SQL State 42703` … `column "Some Text" does not exist` | Text written in `"double quotes"` — SQL reads that as a column name | The values in the migration | Use `'single quotes'` for text values |
 | `Found more than one migration with version N` | Two migration files share a version number (often after merging branches) | `Get-ChildItem src\main\resources\db\migration` | Renumber the migration that has **not** been applied anywhere shared |
 | `Schema-validation: missing table […]` / `missing column […]` | An entity's `@Table` or `@Column` name does not match the schema | The entity's annotations vs `\d <table>` | Correct the entity — or, if the schema should change, add a migration |
+| `No property '…' found for type 'AccountProductEntity'` (at startup) | A Spring Data method name has a typo, or uses a column name (`product_code`) instead of the Java field name (`productCode`) | The method name vs the entity's field names | Correct the method name |
 | `Schema-validation: wrong column type encountered in column […]` | The Java type does not match the column type (e.g. `Integer` for `numeric`, `String` for `char(3)`) | The `found` / `expecting` parts of the message | Use the matching Java type, or `@JdbcTypeCode` for special SQL types |
 
 ## Health check results
