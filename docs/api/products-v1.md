@@ -5,7 +5,7 @@
 | Module | `product` |
 | Status | Accepted — implemented in Assignment 4, Step 5 |
 | Base path | `/api/v1` (blueprint 6.1) |
-| Access | Public for now. Public vs authenticated is decided in Phase 1 (blueprint 6.4). |
+| Access | Public, read-only: anonymous callers may use `GET` ([ADR-011](../adr/ADR-011-security-baseline-deny-by-default.md)). Any other method is denied: `401` without login, `403` with login. |
 
 ## Conventions used
 
@@ -14,7 +14,7 @@
 - **Money is a decimal string with exactly two decimal places** (`"1000.00"`), always alongside its currency, matching the blueprint's transfer example (6.8). Never a JSON number, never locale-formatted (`"₹1,000.00"`).
 - Products are identified by their public, stable **`productCode`**. Internal database IDs are never exposed.
 - Product codes are case-sensitive.
-- Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code` (blueprint 6.9).
+- Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code` (blueprint 6.9); all codes are listed in [error-codes](error-codes.md).
 - Collections are wrapped in an object (`{"items": [...]}`) so fields such as pagination can be added later without breaking clients.
 
 ## `GET /api/v1/products`
