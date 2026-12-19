@@ -41,7 +41,7 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 | JDK | 21 — vendor: _(fill in, from `java -version`)_ | `java -version`; startup log line "Starting … using Java 21" | ✅ Offered by Spring Initializr for Spring Boot 4.1.2; build and context-load test pass |
 | Spring Boot | 4.2.0 | `pom.xml` (`spring-boot-starter-parent`); startup banner | ✅ Build, tests, PostgreSQL 18.7 connection and Flyway verified on 4.2.0 |
 | Flyway | 12.11.0 — managed by Spring Boot BOM | Startup log; stack-trace jar names | ✅ Migrates and validates on PostgreSQL 18.7 |
-| Spring Security | Managed by Spring Boot BOM (not yet added) | — | Added in Phase 1 |
+| Spring Security | 3.11.0 | Managed by the Spring Boot 4.2.0 BOM; never pinned separately |
 | Maven (via Wrapper) | _(fill in, from `.\mvnw.cmd -v`)_ | `.mvn/wrapper/maven-wrapper.properties` | ✅ Builds the project successfully |
 | PostgreSQL (Docker image tag) | `postgres:18.7` | postgresql.org release announcements (18.7: 2026-11-12; 19.0: 2026-11-19); Docker Hub official image | ✅ Starts healthy with Docker Compose |
 | Docker Engine (developer machine) | 29.9.3 | `docker version` | ✅ Developer tooling, not pinned |

@@ -23,7 +23,7 @@ The system starts as a **modular monolith**. Selected modules may be extracted i
 | Phase | Focus | Gate | Status |
 |------:|-------|------|--------|
 | 0 | Engineering workspace and Java refresh | G0 | Complete — passed ([review](docs/phase-reviews/phase-0-review.md)) |
-| 1 | Spring Security fundamentals | G1 | Next |
+| 1 | Spring Security fundamentals | G1 | In progress |
 | 2 | JUnit, Mockito and testing foundation | G2 | Not started |
 | 3 | Customer identity and simulated onboarding | G3 | Not started |
 | 4 | Product catalogue and account lifecycle | G4 | Not started |
@@ -109,10 +109,11 @@ curl.exe -i http://localhost:8080/actuator/health/readiness   # can it serve req
 ```
 
 - `200` with `UP` means healthy; `503` with `DOWN` means not healthy. If the database is down, readiness is `DOWN` while liveness stays `UP`.
-- The `local` profile shows health details; every other environment shows only the status.
+- Health endpoints are public: no login is needed.
+- The `local` profile shows health details; every other environment shows only the status. For now the details are visible even without logging in; Phase 1 restricts them to authorized users.
 - Health is the only Actuator endpoint. Every other endpoint is switched off and unreachable by design.
 
-Connection, migration, schema-validation and health problems: see the [local database runbook](docs/runbooks/local-database-troubleshooting.md).
+Connection, migration, schema-validation and health problems: see the [local database runbook](docs/runbooks/local-database-troubleshooting.md). Login, `401` and `403` problems: see the [security runbook](docs/runbooks/security-troubleshooting.md).
 
 ## Repository layout
 
@@ -164,10 +165,15 @@ Base path: `/api/v1`. Every endpoint has a contract in [docs/api](docs/api), wri
 | `GET` | `/api/v1/products` | List active savings products | [products-v1](docs/api/products-v1.md) |
 | `GET` | `/api/v1/products/{productCode}` | Read one active product | [products-v1](docs/api/products-v1.md) |
 
+**Authentication (temporary).** Every API call currently needs a login. Until Phase 1 adds real users, Spring Boot creates one development user, `user`, and prints its password at startup (`Using generated security password: …`). The password changes on every start. Let curl prompt for it, so it never lands in your shell history:
+
 ```powershell
-curl.exe -i http://localhost:8080/api/v1/products
-curl.exe -i http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
+curl.exe -i -u user http://localhost:8080/api/v1/products
+curl.exe -i -u user http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
 ```
+
+Without credentials the API answers `401`.
+
 
 - Money is a decimal string with exactly two places (`"1000.00"`), always with its `currency`. Never a JSON number.
 - Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code`, for example `RESOURCE_NOT_AVAILABLE`.
