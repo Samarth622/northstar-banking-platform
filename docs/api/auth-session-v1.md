@@ -29,6 +29,7 @@ curl.exe -i -u user http://localhost:8080/api/v1/auth/session
 ```
 
 - `authorities` is sorted alphabetically and may be empty. Spring Boot's temporary development user `user` has none.
+- Authentication factors are **not** listed. Spring Security 7 adds a `FACTOR_PASSWORD` authority (and other `FACTOR_*` authorities) to every login automatically; they describe *how* the caller logged in, not *what* they may do.
 
 **Response `401 Unauthorized`** — no credentials, or wrong ones. Both cases are identical: the response never says whether the username exists or why authentication failed.
 
