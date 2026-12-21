@@ -1,17 +1,24 @@
 # Runbook: security problems (401, 403, login)
 
-**Applies to:** local development. **Current state:** Spring Boot's default security (Phase 1, Step 1) with one temporary user, `user`, whose password is printed at startup.
+**Applies to:** local development. **Current state:** own deny-by-default chain (ADR-011), HTTP Basic, and Spring Boot's temporary user `user`, whose password is printed at startup.
+
+All `401`/`403` responses are Problem Details: `401` has `"code":"AUTHENTICATION_REQUIRED"`, `403` has `"code":"ACCESS_DENIED"`.
 
 ## Diagnosis table
 
 | What you see | Likely cause | First check | Fix |
 |---|---|---|---|
-| `401` with an empty body on `/api/v1/...` | No credentials, or wrong ones | Did the request include `-u user`? | `curl.exe -i -u user <url>` and type the password at the prompt |
+| `401 AUTHENTICATION_REQUIRED` on `/api/v1/auth/session` | No credentials, or wrong ones | Did the request include `-u user`? | `curl.exe -i -u user <url>`, type the password at the prompt |
 | `401` with the right user after a restart | The password changes on every start | The `Using generated security password` line from **this** run | Use the new password |
-| Browser shows a login page | Default form login for browser requests | — | Log in with `user` and the generated password, or use curl |
+| `401`/`403` on an endpoint you just added | No rule for it: it falls through to `denyAll` (ADR-011) | `SecurityConfig` | Add a rule **above** `anyRequest().denyAll()`, and update ADR-011's table |
+| `401`/`403` for a path that doesn't exist, instead of `404` | By design: `denyAll` hides which paths exist | — | — |
+| `403 ACCESS_DENIED` on `POST`/`PUT`/`PATCH`/`DELETE`, even without logging in | `CsrfFilter`: no valid CSRF token. It runs before authentication | The HTTP method | Expected until Step 6. **Never disable CSRF to make it go away** |
+| `403 ACCESS_DENIED` on a `GET` while logged in | Authenticated, but the rule denies it | TRACE log: which rule matched | Check the rule order in `SecurityConfig` |
+| `401` with an **empty** body | The entry point is not wired: `httpBasic` without it (wrong password), or missing in `exceptionHandling` | `SecurityConfig` | Set the entry point on `httpBasic` **and** `exceptionHandling` |
+| Startup fails after editing `SecurityConfig`; the last `Caused by:` mentions `anyRequest` | A rule was placed after `anyRequest()` | Rule order | Move `anyRequest().denyAll()` back to the last line |
+| `500` where `401`/`403` was expected | An MVC exception handler caught `AuthenticationException` or `AccessDeniedException` | `ApiExceptionHandler` and any catch-all handler | Never handle security exceptions in `@RestControllerAdvice`; re-throw them |
+| Browser shows its own login pop-up | A `401` with `WWW-Authenticate: Basic …` | — | Expected while HTTP Basic is used; use curl or Postman/Bruno |
 | No `Using generated security password` line at startup | Own users are configured (expected from Step 3), or logging for `org.springframework.boot.security.autoconfigure` is set above WARN | Logging configuration | Keep that category at WARN or lower |
-| `401` without credentials but `404` Problem Details with them | Normal: security runs before the controller, so an anonymous caller learns nothing about what exists | — | — |
-| `403` | Authenticated but not allowed (rules from Step 2), or a missing CSRF token on a state-changing browser request (Step 6) | TRACE log: which filter denied, and which `Authentication` was set | Depends on the rule |
 
 ## Seeing Spring Security's decisions (TRACE logging)
 

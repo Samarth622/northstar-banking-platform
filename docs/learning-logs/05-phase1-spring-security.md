@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | In progress — Step 1 of 7 complete |
+| Status | In progress — Step 1-2 of 7 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 
@@ -13,8 +13,8 @@
 | Step | What it delivers | Status |
 |---|---|---|
 | 1 | How a request meets Spring Security: starter added, defaults observed, filter chain printed | ✅ Done |
-| 2 | Own `SecurityFilterChain`, deny by default; 401/403 as Problem Details | Not started |
-| 3 | Synthetic customer and staff users, password encoder, `/api/v1/me`, staff-only endpoint | Not started |
+| 2 | Own `SecurityFilterChain`, deny by default; `GET /api/v1/auth/session`; 401/403 as Problem Details | ✅ Done |
+| 3 | Synthetic customer and staff users, password encoder, staff-only endpoint | Not started |
 | 4 | Method security with `@EnableMethodSecurity` and `@PreAuthorize` | Not started |
 | 5 | Persistent identities: Flyway table, `UserDetailsService`, `DaoAuthenticationProvider`, disabled/locked users | Not started |
 | 6 | Sessions, login/logout, CSRF, CORS, security headers | Not started |
@@ -118,7 +118,7 @@ Because this happens before `DispatcherServlet`, `@RestControllerAdvice` never s
 | 1.2 | H: `mvnw verify` | `BUILD SUCCESS` — `contextLoads` makes no HTTP calls | ⏳ Not recorded |
 | 1.3 | Startup with TRACE: `Will secure any request with` | One chain; about 15–16 filters, from `DisableEncodeUrlFilter` to `AuthorizationFilter` | ⏳ Not recorded |
 | 1.3 | Anonymous request | Anonymous token set; denied at the last filter; entry point used → `401` | ⏳ Not recorded |
-| 1.3 | Authenticated request | `UsernamePasswordAuthenticationToken` set with `Credentials=[PROTECTED]`; the default `user` has **no** authorities, yet passes because the rule is only "authenticated" | ⏳ Not recorded |
+| 1.3 | Authenticated request | `UsernamePasswordAuthenticationToken` set with `Credentials=[PROTECTED]`; the default `user` has no roles, only `FACTOR_PASSWORD`, which Spring Security 7 adds to every pssword login; it passes because the rule is only "authenticated" | ⏳ Not recorded |
 | 1.3 | TRACE switched off again | No `Invoking …` lines after restart; trace file deleted | ⏳ Not recorded |
 
 ---
@@ -168,3 +168,182 @@ Tick only when you can explain it out loud without notes.
 - [ ] What Spring Boot configures when the starter is added, and what makes it back off
 - [ ] Why a wrong password and an unknown user must look the same
 - [ ] Why TRACE security logging stays local and temporary
+
+---
+
+## Step 2: Own security chain, deny by default
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e01-deny-by-default-chain` |
+| Completed | 2026-12-21 |
+| Time spent | Not recorded |
+
+### 2.1 What I built
+
+- **Design first (own commit, before any code):** ADR-011 (security baseline), contract `docs/api/auth-session-v1.md`, error-code list `docs/api/error-codes.md`, products contract now says public `GET` only.
+- `config/SecurityConfig` — the only `SecurityFilterChain`:
+
+| # | Matches | Rule |
+|---|---|---|
+| 1 | `ERROR` dispatches | `permitAll` |
+| 2 | `GET /actuator/health`, `/actuator/health/**` | `permitAll` |
+| 3 | `GET /api/v1/products`, `/api/v1/products/*` | `permitAll` |
+| 4 | `GET /api/v1/auth/session` | `authenticated` |
+| 5 | anything else | `denyAll` |
+
+- HTTP Basic (temporary, until Step 6); no form login; CSRF left on.
+- `identity` module started: `SessionSummary`, `CurrentSessionService` (application); `SessionResponse`, `SessionController` (api).
+- `shared/error`: `ApiProblems` (all codes and texts in one place), `ProblemDetailResponseWriter`; `ApiExceptionHandler` now uses `ApiProblems`.
+- `config`: `ProblemDetailsAuthenticationEntryPoint` (every 401), `ProblemDetailsAccessDeniedHandler` (every 403).
+- Security runbook, error-code statuses and README updated.
+
+---
+
+### 2.2 Concepts in my own words
+
+**How rules are read**
+
+- `authorizeHttpRequests` is a list of "matcher → rule" lines, checked top to bottom; the **first match decides**. Specific rules first, `anyRequest()` last — Spring Security refuses to start if a rule comes after `anyRequest()`, because it could never be reached.
+- Matchers select by path, HTTP method or dispatcher type. In paths, `*` is exactly one segment, `**` any number.
+- Rules: `permitAll` (anyone), `authenticated` (any logged-in identity), `hasAuthority("x")` (logged in and holding `x`), `denyAll` (nobody).
+- `permitAll` does not switch security off: all filters still run, the caller still gets an anonymous `Authentication`, and CSRF still applies.
+- Authorization runs on every dispatch, including Tomcat's error dispatch. Without rule 1, a real `500` could reach the client as a misleading `401`.
+
+**Fail closed**
+
+- With `authenticated()` as the catch-all, a forgotten rule opens a new endpoint to every logged-in user — including customers on staff endpoints. With `denyAll()`, a forgotten rule makes the endpoint unreachable, which the first test exposes.
+- Unknown paths answer `401`/`403`, never `404`: nobody can map which endpoints exist.
+
+**The chain bean**
+
+- Defining my own `SecurityFilterChain` makes Spring Boot's default chain back off, Actuator security included. Boot's generated user stays: it comes from a different auto-configuration (`UserDetailsService`), which backs off only when I define users (Step 3).
+- `HttpSecurity` is a builder that comes with defaults: CSRF, headers, session management, anonymous authentication, logout, exception translation. The lambda DSL is the only style in Spring Security 7 (no `.and()`).
+- No `@EnableWebSecurity` needed with Spring Boot. `@Configuration(proxyBeanMethods = false)`: no proxy, because no `@Bean` method calls another.
+
+**CSRF runs early**
+
+- `CsrfFilter` sits before the authentication filters. A `POST` without a CSRF token gets `403` before anyone checks who is calling — even an anonymous caller hitting a `denyAll` path. Never "fix" this by disabling CSRF (Step 6).
+
+**Finding the current caller**
+
+| Way | Where |
+|---|---|
+| `SecurityContextHolder.getContext().getAuthentication()` | Any layer, on the request thread |
+| Controller parameter `Authentication` | Controllers only |
+| `@AuthenticationPrincipal` | Controllers only; the principal object |
+
+- I read it in the application layer (blueprint 5.5), so later ownership checks can use the caller inside use cases.
+- It works without passing parameters because the whole request runs on one thread and the context is thread-local. Code on another thread (`@Async`, own executors) sees an empty context unless it is passed on deliberately (e.g. `DelegatingSecurityContextExecutor`).
+- `AuthenticationTrustResolver.isAuthenticated(...)` is false for `null`, for anonymous callers and for unauthenticated tokens. A `!= null` check would wrongly accept anonymous callers.
+- **Defence in depth** (blueprint 5.2): the service re-checks authentication, so a wrong URL rule still cannot expose the endpoint.
+- **Spring Security 7 adds `FACTOR_PASSWORD`** to every password login (the basis for multi-factor authentication). It describes *how* the caller logged in, not *what* they may do, so `/auth/session` filters `FACTOR_*` authorities out of `authorities`.
+
+**Formatting security errors**
+
+| Who | Formats |
+|---|---|
+| `ApiExceptionHandler` | Errors thrown inside Spring MVC — never security exceptions |
+| `ProblemDetailsAuthenticationEntryPoint` | Every `401` |
+| `ProblemDetailsAccessDeniedHandler` | Every `403`, including a missing CSRF token |
+
+- Most security failures happen in filters, before Spring MVC, so `@RestControllerAdvice` never sees them.
+- For security exceptions thrown inside MVC, only `ExceptionTranslationFilter` knows whether the caller is anonymous (`401`) or authenticated (`403`). An MVC handler would always answer `403`.
+- Exceptions travel back up through the filters: every filter wraps the rest of the chain, so an exception from my service reaches `ExceptionTranslationFilter`'s `try/catch`.
+- `BasicAuthenticationFilter` answers wrong credentials itself, using its own entry point — so the entry point is set on `httpBasic` **and** on `exceptionHandling`.
+- Filters must write the response bytes themselves: `ProblemDetailResponseWriter` produces the same JSON shape as Spring MVC with Boot's Jackson 3 `JsonMapper`.
+- Clients never see Spring's exception messages ("Bad credentials" etc.); only the fixed texts from `ApiProblems`.
+
+---
+
+### 2.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 2.2 | Health and readiness, anonymous | `200` | ⏳ Not recorded |
+| 2.2 | `/actuator`, anonymous | `401` | ⏳ Not recorded |
+| 2.2 | Products list, anonymous | `200` + JSON | ⏳ Not recorded |
+| 2.2 | `/products/NOPE`, anonymous | `404` Problem Details (Step 1: `401`) | ⏳ Not recorded |
+| 2.2 | `/auth/session` before the endpoint existed | Anonymous `401`; `user` `404` — the rule let the user through | ⏳ Not recorded |
+| 2.2 | `/api/v1/unknown` | Anonymous `401`; `user` `403`; never `404` | ⏳ Not recorded |
+| 2.2 | `POST /api/v1/products`, anonymous | `403` — CSRF filter, before authentication | ⏳ Not recorded |
+| 2.2 | `anyRequest().denyAll()` moved to the top | Startup fails | ⏳ Not recorded |
+| 2.2 | Startup log | `Using generated security password` still printed | ⏳ Not recorded |
+| 2.3 | `/auth/session` as `user` | `200`, `{"username":"user","authorities":[]}` | ⏳ Not recorded |
+| 2.3 | Anonymous / wrong password | `401`, identical | ⏳ Not recorded |
+| 2.3 | Factor filter removed | `"authorities":["FACTOR_PASSWORD"]` | ⏳ Not recorded |
+| 2.3 | Rule 4 set to `permitAll`, anonymous | Still `401` — the service check stops it | ⏳ Not recorded |
+| 2.4 | Anonymous / wrong password on `/auth/session` | Identical `401`, `application/problem+json`, `WWW-Authenticate: Basic realm="northstar"`, `AUTHENTICATION_REQUIRED` | ⏳ Not recorded |
+| 2.4 | `httpBasic` without the entry point | Wrong password: empty `401` again | ⏳ Not recorded |
+| 2.4 | `/api/v1/unknown` | `user`: `403 ACCESS_DENIED`; anonymous: `401 AUTHENTICATION_REQUIRED` | ⏳ Not recorded |
+| 2.4 | `POST /api/v1/products`, anonymous | `403 ACCESS_DENIED` Problem Details | ⏳ Not recorded |
+| 2.4 | `/products/NOPE` | `404 RESOURCE_NOT_AVAILABLE`, unchanged | ⏳ Not recorded |
+| 2.4 | Rule 4 set to `permitAll`, anonymous | `401` Problem Details from the service's exception | ⏳ Not recorded |
+| 2.2–2.4 | `mvnw verify` after each mini-step | `BUILD SUCCESS` | ⏳ Not recorded |
+
+---
+
+### 2.4 Answers to the thinking questions
+
+**`anyRequest().denyAll()` written first?** Startup fails: a rule after `anyRequest()` could never be reached, so Spring Security rejects the configuration.
+
+**Anonymous `POST /api/v1/products`; `user` `DELETE /api/v1/products/…`?** Both `403` — and not because of `denyAll`: `CsrfFilter` rejects the missing token before authentication. To see `denyAll` itself, use an unknown `GET` path: anonymous `401`, `user` `403`.
+
+**Why `GET /api/v1/products` and not just the path?** A path-only rule would make `POST`, `PUT` and `DELETE` on those paths public too. Method + path opens exactly what the contract promises.
+
+**Still `Using generated security password` with my own chain?** Yes. My chain replaced Boot's *rules*; the default *user* comes from a separate auto-configuration that backs off only when I define users.
+
+**Who turned the service's exception into a `401`?** `ExceptionTranslationFilter`. No MVC resolver handled the exception, `DispatcherServlet` re-threw it, and it travelled back up through the filters to the filter's `try/catch`, which found the `AuthenticationException` in the cause chain and called the entry point.
+
+**The service on another thread (`@Async`)?** That thread has an empty `SecurityContext`, so the service rejects the call: a logged-in user gets an authentication error. Fail closed, but a bug; fixed by propagating the context deliberately.
+
+**Is "You do not have permission…" right for a missing CSRF token?** Not really: the caller may be allowed; the request is missing a token. Better: a separate code (for example `CSRF_TOKEN_INVALID`), chosen in the access-denied handler when the exception is a `CsrfException`. Decided in Step 6.
+
+**A catch-all `@ExceptionHandler(Exception.class)` and `@PreAuthorize`?** It would catch the `AccessDeniedException` inside MVC and answer `500 INTERNAL_ERROR` — hiding a denial as a server fault, and never giving an anonymous caller `401`. The catch-all must re-throw `AuthenticationException` and `AccessDeniedException` so they reach `ExceptionTranslationFilter`, with a test proving it (Step 7).
+
+---
+
+### 2.5 Decisions
+
+- All in ADR-011: deny by default with explicit rules; products public, read-only; HTTP Basic temporary, no form login; CSRF on; `ERROR` dispatches permitted; `401`/`403` as Problem Details.
+- Security errors are formatted by security components, MVC errors by `ApiExceptionHandler`; the content of every error is defined once, in `ApiProblems`.
+- `FACTOR_*` authorities are not exposed by `/auth/session`.
+- Application services re-check authentication instead of trusting the URL rule alone.
+
+---
+
+### 2.6 Mistakes and corrections
+
+1. **Wrong expectation in 1.3 (from Claude):** "the default `user` has no authorities". Spring Security 7 adds `FACTOR_PASSWORD` to every password login. Lesson: a new major version changes defaults; check that version's documentation, not memory.
+2. **Experiments still not recorded** (Phase 0 action A3 remains open). Every row above is an expected result, not evidence from my machine.
+
+---
+
+### 2.7 Open questions
+
+- A dedicated code for CSRF failures? (Step 6.)
+- HTTP Basic → session login, CSRF tokens for real clients. (Step 6.)
+- Catch-all `INTERNAL_ERROR` handler that re-throws security exceptions. (Step 7.)
+- Health details still visible to anonymous callers in `local`. (Step 7.)
+- Security context propagation for asynchronous work. (When the first async use case appears.)
+
+---
+
+### 2.8 Explain-back check
+
+Tick only when you can explain it out loud without notes.
+
+- [ ] How rules are evaluated, and why `anyRequest()` must be last
+- [ ] `permitAll` vs `authenticated` vs `hasAuthority` vs `denyAll`
+- [ ] Why `permitAll` does not switch security off
+- [ ] Why `ERROR` dispatches are permitted
+- [ ] Fail open vs fail closed, and why the catch-all is `denyAll`
+- [ ] Why an unknown path answers `401`/`403` instead of `404`
+- [ ] Why an anonymous `POST` gets `403`
+- [ ] What backs off when I define a `SecurityFilterChain`, and what doesn't
+- [ ] Three ways to find the current caller, and why the application layer re-checks
+- [ ] Why `SecurityContextHolder` works in a service, and why it fails on another thread
+- [ ] What `FACTOR_PASSWORD` is and why it is not in `authorities`
+- [ ] Why security errors are not formatted in `@RestControllerAdvice`
+- [ ] Why the entry point is set on `httpBasic` and on `exceptionHandling`
+- [ ] How an exception from a service reaches `ExceptionTranslationFilter`
