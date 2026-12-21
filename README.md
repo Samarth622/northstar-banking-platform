@@ -65,8 +65,10 @@ You do not need to install Maven or PostgreSQL locally: the project ships with t
 git clone https://github.com/Samarth622/northstar-banking-platform.git
 cd northstar-banking-platform
 
-# 2. Create your local secrets file, then replace change-me with your own password
-Copy-Item .env.example .env
+# 2. Create your local secrets file with random values (names listed in .env.example)
+"NORTHSTAR_DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" | Set-Content -Encoding ascii .env
+Add-Content -Encoding ascii .env "NORTHSTAR_DEMO_CUSTOMER_PASSWORD=$([guid]::NewGuid().ToString('N'))"
+Add-Content -Encoding ascii .env "NORTHSTAR_DEMO_STAFF_PASSWORD=$([guid]::NewGuid().ToString('N'))"
 
 # 3. Start PostgreSQL (Docker Desktop must be running)
 docker compose up --wait
@@ -83,7 +85,8 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
 **Local database notes**
 
 - PostgreSQL listens on **`localhost:5433`**, not the default 5432, so it does not clash with a locally installed PostgreSQL. It is reachable only from your own computer.
-- `.env` holds your local password and is ignored by Git. **Never commit it.**
+- `.env` holds your local database password and the passwords of the two synthetic identities. It is ignored by Git. **Never commit it, and never put a real password in it.**
+- Create `.env` only once. The database password is applied when the database volume is first created; if you regenerate `.env` while the volume exists, keep your old `NORTHSTAR_DB_PASSWORD` (or rebuild with `docker compose down -v`, which deletes all data).
 - `docker compose stop` or `docker compose down` keeps your data. `docker compose down -v` **deletes all data**.
 
 **Running the application**
@@ -165,14 +168,23 @@ Base path: `/api/v1`. Every endpoint has a contract in [docs/api](docs/api), wri
 | `GET` | `/api/v1/products` | List active savings products | Public | [products-v1](docs/api/products-v1.md) |
 | `GET` | `/api/v1/products/{productCode}` | Read one active product | Public | [products-v1](docs/api/products-v1.md) |
 | `GET` | `/api/v1/auth/session` | Who the server thinks you are | Logged in | [auth-session-v1](docs/api/auth-session-v1.md) |
+| `GET` | `/api/v1/operations/products` | Full catalogue, including withdrawn products (staff) | `product:catalogue:read:all` | [operations-products-v1](docs/api/operations-products-v1.md) |
 
 ```powershell
 curl.exe -i http://localhost:8080/api/v1/products
 curl.exe -i http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
-curl.exe -i -u user http://localhost:8080/api/v1/auth/session
+curl.exe -i -u asha.customer http://localhost:8080/api/v1/auth/session
+curl.exe -i -u ravi.operations http://localhost:8080/api/v1/operations/products
 ```
 
-**Logging in (temporary).** Until Phase 1 adds real users, Spring Boot creates one development user, `user`, and prints its password at startup (`Using generated security password: …`). The password changes on every start. With `-u user` and no password, curl prompts for it, so it never lands in your shell history. HTTP Basic is used until session login replaces it.
+**Logging in.** Two synthetic identities exist ([ADR-012](docs/adr/ADR-012-synthetic-identities-and-capability-authorities.md)):
+
+| Username | Who | Capability |
+|---|---|---|
+| `asha.customer` | Customer | `customer:profile:read:self` |
+| `ravi.operations` | Staff (operations) | `product:catalogue:read:all` |
+
+Their passwords are the `NORTHSTAR_DEMO_*` values in your `.env`. With `-u <username>` and no password, curl prompts for it, so it never lands in your shell history. HTTP Basic is used until session login replaces it.
 
 **Access rules** ([ADR-011](docs/adr/ADR-011-security-baseline-deny-by-default.md)): deny by default. Only the endpoints in the table above and the health endpoints are reachable; every other request gets `401` (not logged in) or `403` (logged in), never `404`. **A new endpoint is unreachable until its pull request adds a rule to `SecurityConfig`.**
 

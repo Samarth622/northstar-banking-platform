@@ -1,6 +1,6 @@
 # Runbook: security problems (401, 403, login)
 
-**Applies to:** local development. **Current state:** own deny-by-default chain (ADR-011), HTTP Basic, and Spring Boot's temporary user `user`, whose password is printed at startup.
+**Applies to:** local development. **Current state:** own deny-by-default chain (ADR-011), HTTP Basic, and two synthetic identities, `asha.customer` and `ravi.operations` (ADR-012), whose passwords are the `NORTHSTAR_DEMO_*` values in `.env`.
 
 All `401`/`403` responses are Problem Details: `401` has `"code":"AUTHENTICATION_REQUIRED"`, `403` has `"code":"ACCESS_DENIED"`.
 
@@ -8,17 +8,19 @@ All `401`/`403` responses are Problem Details: `401` has `"code":"AUTHENTICATION
 
 | What you see | Likely cause | First check | Fix |
 |---|---|---|---|
-| `401 AUTHENTICATION_REQUIRED` on `/api/v1/auth/session` | No credentials, or wrong ones | Did the request include `-u user`? | `curl.exe -i -u user <url>`, type the password at the prompt |
-| `401` with the right user after a restart | The password changes on every start | The `Using generated security password` line from **this** run | Use the new password |
-| `401`/`403` on an endpoint you just added | No rule for it: it falls through to `denyAll` (ADR-011) | `SecurityConfig` | Add a rule **above** `anyRequest().denyAll()`, and update ADR-011's table |
+| `401` for every login | Wrong username: Spring Boot's `user` no longer exists | Which username was sent? | Use `asha.customer` or `ravi.operations` |
+| `401` for a synthetic user with the expected password | The typed value differs from `.env` (extra space), or `.env` changed after startup | `Select-String -Path .env -Pattern NORTHSTAR_DEMO` | Copy without spaces; restart after editing `.env` |
+| Startup fails: `Could not resolve placeholder 'NORTHSTAR_DEMO_…'` | Variable missing from `.env`, or the profile file doesn't import `.env` | `.env`; `spring.config.import` in `application-local.yml` / `application-test.yml` | Add the variable (README, Getting started) |
+| Startup fails: `northstar.identity.demo-users.…` `size must be between 12 and …` | `change-me` or another short value | `.env` | Generate a random value. The failure report prints the rejected value |
+| `Using generated security password` appears again | No `UserDetailsService` bean: `DemoIdentityConfig` removed or outside `com.northstar.bank` | Package of `DemoIdentityConfig` | Restore it — Boot's generated user must never come back |
+| `401`/`403` on an endpoint you just added | No rule for it: it falls through to `denyAll` (ADR-011) | `SecurityConfig` | Add a rule **above** `anyRequest().denyAll()`; record it in the README API table and the contract's **Access** row |
+| `403 ACCESS_DENIED` for a staff user on a staff endpoint | The user lacks the **capability** the rule requires — rules check capabilities, not roles | `GET /api/v1/auth/session` as that user: is the capability listed? | Grant the capability in `DemoIdentityConfig` (until Step 5) |
 | `401`/`403` for a path that doesn't exist, instead of `404` | By design: `denyAll` hides which paths exist | — | — |
 | `403 ACCESS_DENIED` on `POST`/`PUT`/`PATCH`/`DELETE`, even without logging in | `CsrfFilter`: no valid CSRF token. It runs before authentication | The HTTP method | Expected until Step 6. **Never disable CSRF to make it go away** |
-| `403 ACCESS_DENIED` on a `GET` while logged in | Authenticated, but the rule denies it | TRACE log: which rule matched | Check the rule order in `SecurityConfig` |
-| `401` with an **empty** body | The entry point is not wired: `httpBasic` without it (wrong password), or missing in `exceptionHandling` | `SecurityConfig` | Set the entry point on `httpBasic` **and** `exceptionHandling` |
+| `401` with an **empty** body | The entry point is not wired: `httpBasic` without it, or missing in `exceptionHandling` | `SecurityConfig` | Set the entry point on `httpBasic` **and** `exceptionHandling` |
 | Startup fails after editing `SecurityConfig`; the last `Caused by:` mentions `anyRequest` | A rule was placed after `anyRequest()` | Rule order | Move `anyRequest().denyAll()` back to the last line |
 | `500` where `401`/`403` was expected | An MVC exception handler caught `AuthenticationException` or `AccessDeniedException` | `ApiExceptionHandler` and any catch-all handler | Never handle security exceptions in `@RestControllerAdvice`; re-throw them |
 | Browser shows its own login pop-up | A `401` with `WWW-Authenticate: Basic …` | — | Expected while HTTP Basic is used; use curl or Postman/Bruno |
-| No `Using generated security password` line at startup | Own users are configured (expected from Step 3), or logging for `org.springframework.boot.security.autoconfigure` is set above WARN | Logging configuration | Keep that category at WARN or lower |
 
 ## Seeing Spring Security's decisions (TRACE logging)
 
