@@ -35,7 +35,7 @@ The Java packages are organized by feature (`product`, `identity`) and shared co
 
 The main runtime path is a REST client calling a Spring Boot API. Spring Security checks every request before Spring MVC routes it. Product use cases read PostgreSQL through Spring Data JPA; Flyway owns schema changes. There are no external APIs, caches, or message brokers in the current implementation.
 
-<!-- mermaid-checked: no \n, no em-dash/en-dash, no {} in labels, subgraphs are id["label"], arrows are -->|"label"|, all subgraphs closed by end, ids unique -->
+<!-- Mermaid review: labels avoid newlines and braces; node identifiers are unique; all subgraphs are closed. -->
 ```mermaid
 flowchart TD
     subgraph ClientLayer["Client Layer"]
@@ -111,7 +111,7 @@ PostgreSQL stores the `account_products` catalogue. Docker Compose runs it local
 
 This view shows how the existing Spring components call each other. Solid arrows represent normal calls or data access; dotted arrows represent cross-cutting request checks or error handling.
 
-<!-- mermaid-checked: no \n, no em-dash/en-dash, no {} in labels, subgraphs are id["label"], arrows are -->|"label"|, all subgraphs closed by end, ids unique -->
+<!-- Mermaid review: labels avoid newlines and braces; node identifiers are unique; all subgraphs are closed. -->
 ```mermaid
 flowchart LR
     subgraph cPresentation["API Layer"]
