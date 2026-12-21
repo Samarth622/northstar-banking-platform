@@ -35,3 +35,7 @@ northstar:
     currency: INR
   transfer:
     max-per-transaction: "100000.00"
+  identity:
+    demo-users:
+      customer-password: "${NORTHSTAR_DEMO_CUSTOMER_PASSWORD}"
+      staff-password: "${NORTHSTAR_DEMO_STAFF_PASSWORD}"
