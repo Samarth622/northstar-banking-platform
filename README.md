@@ -131,7 +131,7 @@ northstar-banking-platform/
 ├── .github/            Copilot review agent, skill and local PowerShell script
 ├── src/
 │   ├── main/
-│   │   ├── java/com/northstar/bank/   Application code (config, product, …)
+│   │   ├── java/com/northstar/bank/   Application code (config, product, identity, shared, …)
 │   │   └── resources/                 Configuration
 │   │       └── db/migration/          Flyway migrations (V1__…, V2__…)
 │   └── test/
@@ -160,23 +160,24 @@ Further modules, migrations and delivery files are added as each phase begins.
 
 Base path: `/api/v1`. Every endpoint has a contract in [docs/api](docs/api), written and reviewed before the code.
 
-| Method | Path | Purpose | Contract |
-|---|---|---|---|
-| `GET` | `/api/v1/products` | List active savings products | [products-v1](docs/api/products-v1.md) |
-| `GET` | `/api/v1/products/{productCode}` | Read one active product | [products-v1](docs/api/products-v1.md) |
-
-**Authentication (temporary).** Every API call currently needs a login. Until Phase 1 adds real users, Spring Boot creates one development user, `user`, and prints its password at startup (`Using generated security password: …`). The password changes on every start. Let curl prompt for it, so it never lands in your shell history:
+| Method | Path | Purpose | Access | Contract |
+|---|---|---|---|---|
+| `GET` | `/api/v1/products` | List active savings products | Public | [products-v1](docs/api/products-v1.md) |
+| `GET` | `/api/v1/products/{productCode}` | Read one active product | Public | [products-v1](docs/api/products-v1.md) |
+| `GET` | `/api/v1/auth/session` | Who the server thinks you are | Logged in | [auth-session-v1](docs/api/auth-session-v1.md) |
 
 ```powershell
-curl.exe -i -u user http://localhost:8080/api/v1/products
-curl.exe -i -u user http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
+curl.exe -i http://localhost:8080/api/v1/products
+curl.exe -i http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
+curl.exe -i -u user http://localhost:8080/api/v1/auth/session
 ```
 
-Without credentials the API answers `401`.
+**Logging in (temporary).** Until Phase 1 adds real users, Spring Boot creates one development user, `user`, and prints its password at startup (`Using generated security password: …`). The password changes on every start. With `-u user` and no password, curl prompts for it, so it never lands in your shell history. HTTP Basic is used until session login replaces it.
 
+**Access rules** ([ADR-011](docs/adr/ADR-011-security-baseline-deny-by-default.md)): deny by default. Only the endpoints in the table above and the health endpoints are reachable; every other request gets `401` (not logged in) or `403` (logged in), never `404`. **A new endpoint is unreachable until its pull request adds a rule to `SecurityConfig`.**
 
 - Money is a decimal string with exactly two places (`"1000.00"`), always with its `currency`. Never a JSON number.
-- Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code`, for example `RESOURCE_NOT_AVAILABLE`.
+- Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code`; every code is listed in [error-codes](docs/api/error-codes.md). `401` and `403` use the same format.
 - Responses never contain JPA entities, internal database IDs, stack traces or SQL.
 
 ## Database changes
