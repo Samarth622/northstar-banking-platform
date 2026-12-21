@@ -10,5 +10,7 @@ public interface AccountProductRepository extends Repository<AccountProductEntit
     List<AccountProductEntity> findByActiveTrueOrderByProductCodeAsc();
     
     Optional<AccountProductEntity> findByProductCodeAndActiveTrue(String productCode);
+    
+    List<AccountProductEntity> findAllByOrderByProductCodeAsc();
 
 }

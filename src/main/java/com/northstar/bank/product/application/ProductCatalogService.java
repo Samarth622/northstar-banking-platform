@@ -30,12 +30,28 @@ public class ProductCatalogService {
                .map(ProductCatalogService::toSummary);
     }
     
+    public List<ProductCatalogueEntry> listAllProducts() {
+        return repository.findAllByOrderByProductCodeAsc().stream()
+                .map(ProductCatalogService::toCatalogueEntry)
+                .toList();
+    }
+    
     private static ProductSummary toSummary(AccountProductEntity entity) {
         return new ProductSummary(
             entity.getProductCode(),
             entity.getName(),
             entity.getCurrency(),
             entity.getMinOpeningAmount()
+        );
+    }
+    
+    private static ProductCatalogueEntry toCatalogueEntry(AccountProductEntity entity){
+        return new ProductCatalogueEntry(
+            entity.getProductCode(),
+            entity.getName(),
+            entity.getCurrency(),
+            entity.getMinOpeningAmount(),
+            entity.isActive()
         );
     }
 

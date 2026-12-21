@@ -6,6 +6,8 @@ import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.SecurityFilterChain;
 
+import com.northstar.bank.identity.api.Authorities;
+
 import jakarta.servlet.DispatcherType;
 
 @Configuration(proxyBeanMethods = false)
@@ -21,6 +23,8 @@ public class SecurityConfig {
                 .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/products", "/api/v1/products/**").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/v1/auth/session").authenticated()
+                .requestMatchers(HttpMethod.GET, "/api/v1/operations/products")
+                .hasAuthority(Authorities.PRODUCT_CATALOGUE_READ_ALL)
                 .anyRequest().denyAll())
             .httpBasic(basic -> basic.authenticationEntryPoint(authenticationEntryPoint))
             .exceptionHandling(exceptions -> exceptions

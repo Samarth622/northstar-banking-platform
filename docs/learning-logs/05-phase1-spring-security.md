@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | In progress — Step 1-2 of 7 complete |
+| Status | In progress — Step 1-3 of 7 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 
@@ -14,7 +14,7 @@
 |---|---|---|
 | 1 | How a request meets Spring Security: starter added, defaults observed, filter chain printed | ✅ Done |
 | 2 | Own `SecurityFilterChain`, deny by default; `GET /api/v1/auth/session`; 401/403 as Problem Details | ✅ Done |
-| 3 | Synthetic customer and staff users, password encoder, staff-only endpoint | Not started |
+| 3 | Synthetic customer and staff identities, password encoder, staff-only product catalogue endpoint | ✅ Done |
 | 4 | Method security with `@EnableMethodSecurity` and `@PreAuthorize` | Not started |
 | 5 | Persistent identities: Flyway table, `UserDetailsService`, `DaoAuthenticationProvider`, disabled/locked users | Not started |
 | 6 | Sessions, login/logout, CSRF, CORS, security headers | Not started |
@@ -347,3 +347,158 @@ Tick only when you can explain it out loud without notes.
 - [ ] Why security errors are not formatted in `@RestControllerAdvice`
 - [ ] Why the entry point is set on `httpBasic` and on `exceptionHandling`
 - [ ] How an exception from a service reaches `ExceptionTranslationFilter`
+
+---
+
+## Step 3: Users, passwords and authorities
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e01-synthetic-users` |
+| Completed | 2026-12-21 |
+| Time spent | Not recorded |
+
+### 3.1 What I built
+
+- `identity.api.Authorities` — role and capability names as constants.
+- `identity.infrastructure.DemoUserProperties` — the two synthetic passwords from `.env`, validated, `toString()` redacted.
+- `identity.infrastructure.DemoIdentityConfig` — `PasswordEncoder` (delegating, bcrypt) and an in-memory `UserDetailsService` with `asha.customer` and `ravi.operations`.
+- `application.yml` maps `NORTHSTAR_DEMO_*` to `northstar.identity.demo-users.*`; `.env.example` lists both with `change-me`.
+- Contract `docs/api/operations-products-v1.md` (committed before the code).
+- Flyway `V3`: withdrawn product `NRB_SAVINGS_CLASSIC` (reference data).
+- `product` module: `ProductCatalogueEntry`, `listAllProducts()`, `OperationsProductResponse`, `OperationsProductListResponse`, `ProductOperationsController` → `GET /api/v1/operations/products`.
+- `SecurityConfig` rule 5: that endpoint requires `product:catalogue:read:all`.
+- ADR-012; runbook and README updated.
+
+---
+
+### 3.2 Concepts in my own words
+
+**Storing passwords**
+
+- **Encryption is reversible** with a key that lives on the same servers: steal both, get every password. Passwords that only need *checking* are never encrypted.
+- **A one-way hash** is right, but not a fast one: SHA-256 runs billions of times per second on attacker hardware.
+- **Salt**: random bytes per password, hashed with it and stored next to it. The same password gives a different hash for every user, so precomputed (rainbow) tables are useless.
+- **Adaptive one-way functions** (bcrypt, scrypt, argon2, PBKDF2) are slow on purpose. Their work factor grows with hardware; aim for roughly one second per check on your own system. Every +1 bcrypt strength doubles the cost.
+- **Who pays?** The server, on every password check. With HTTP Basic every request is a password check — a performance and denial-of-service problem. Sessions check once at login (Step 6).
+- Support never sees passwords; they trigger a one-time, short-lived **reset**.
+
+**`PasswordEncoder`**
+
+- `encode(raw)` creates a new salted hash; `matches(raw, stored)` re-hashes the attempt with the stored salt and compares.
+- `DelegatingPasswordEncoder` stores `{id}hash`, e.g. `{bcrypt}$2a$10$<22-char salt><31-char hash>`. New passwords use today's best algorithm; old ones still verify; at a successful login an old hash can be upgraded (`upgradeEncoding`), so no mass reset is ever needed.
+- `{noop}` is a plain-text password with a label. Never.
+
+**Where users come from**
+
+- `UserDetailsService.loadUserByUsername(name)` returns `UserDetails`: username, hash, authorities and four status flags (enabled, not locked, not expired, credentials not expired).
+- With one `UserDetailsService` bean and one `PasswordEncoder` bean, Spring Security builds the `DaoAuthenticationProvider` itself. Spring Boot's generated user backs off.
+- `DaoAuthenticationProvider` performs a dummy password check for unknown usernames, so response **time** does not reveal which usernames exist (timing attack).
+- Raw passwords are hashed once at startup; only hashes stay in memory.
+
+**Authorities vs roles**
+
+- An authority is a string. A role is an authority starting with `ROLE_`: `hasRole("X")` checks `ROLE_X`, `hasAuthority("x")` checks exactly `x`.
+- Blueprint 5.3: capabilities `resource:action:scope`; roles are bundles of capabilities. **Rules check capabilities** — they survive role changes and grant exactly one action (least privilege).
+- `.roles(...)` adds the prefix and replaces earlier authorities; `.authorities(...)` with full strings is explicit.
+- `:self` (or `:own`) is a promise the URL rule cannot keep: it can check "has the authority", not "whose resource". Ownership is enforced in the application layer (Phase 3).
+
+**Configuration safety**
+
+- A record's generated `toString()` prints every field → override it for anything holding a secret.
+- `.env` is imported as a properties file: relaxed binding (`NORTHSTAR_X_Y` → `northstar.x.y`) only applies to real environment variables, so each value is mapped explicitly in YAML.
+- `@Validated` + `@Size(min = 12)` makes the app refuse to start with a placeholder. Boot's failure report prints the rejected value.
+
+**The staff endpoint**
+
+- Separate URL instead of `?includeInactive=true`: one URL, one access rule; the access decision must not depend on a value the client controls.
+- The product module owns the endpoint; `/operations/` describes who calls it.
+- Separate types per audience (`ProductSummary` public, `ProductCatalogueEntry` staff): a mapping mistake cannot leak staff-only fields to anonymous callers.
+- A withdrawn product is reference data, added by a new Flyway migration. It finally proves the Assignment 4 promise: inactive and unknown products give identical `404`s.
+- A new endpoint without a rule is caught by `denyAll` (`403` even for staff) — ADR-011 working as designed.
+
+---
+
+### 3.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 3.1 | A: same password encoded twice | Two different `{bcrypt}$2a$10$…` strings | ⏳ Not recorded |
+| 3.1 | B: `matches` | `true`, `true`, `false` for a wrong password | ⏳ Not recorded |
+| 3.1 | C: bcrypt strength 10 / 12 / 14 | About 4× slower per +2; around a second at 14 | ⏳ Not recorded |
+| 3.1 | D: 1,000,000 SHA-256 hashes | Well under a second | ⏳ Not recorded |
+| 3.1 | E: unsalted SHA-256 twice | Identical | ⏳ Not recorded |
+| 3.2 | a: no `NORTHSTAR_DEMO_*` in `.env` | Startup fails: unresolved placeholder | ⏳ Not recorded |
+| 3.2 | b: `change-me` | Startup fails: `size must be between 12 and …`; value printed | ⏳ Not recorded |
+| 3.2 | c: random values | Starts; no `Using generated security password` | ⏳ Not recorded |
+| 3.2 | d1: `-u user` | `401` — Boot's user is gone | ⏳ Not recorded |
+| 3.2 | d2/d3: `/auth/session` as each identity | `200` with `ROLE_…` and the capability, sorted | ⏳ Not recorded |
+| 3.2 | d4: wrong password vs unknown user | Identical `401` | ⏳ Not recorded |
+| 3.2 | e: response time, unknown vs known user | Similar (dummy check) | ⏳ Not recorded |
+| 3.3 | New endpoint before its rule, as staff | `403` (`denyAll`) | ⏳ Not recorded |
+| 3.3 | a: startup | Flyway applies `V3` | ⏳ Not recorded |
+| 3.3 | b: public list | Only `NRB_SAVINGS_BASIC` | ⏳ Not recorded |
+| 3.3 | c: public `CLASSIC` vs `UNKNOWN` | Identical `404 RESOURCE_NOT_AVAILABLE` | ⏳ Not recorded |
+| 3.3 | d: staff list as `ravi.operations` | `200`, both products, `CLASSIC` `"active":false` | ⏳ Not recorded |
+| 3.3 | e: as `asha.customer` | `403 ACCESS_DENIED` | ⏳ Not recorded |
+| 3.3 | f: anonymous | `401 AUTHENTICATION_REQUIRED` | ⏳ Not recorded |
+| 3.3 | g: staff with role only, no capability | `403` | ⏳ Not recorded |
+| 3.2–3.3 | `mvnw verify` | `BUILD SUCCESS` | ⏳ Not recorded |
+
+---
+
+### 3.4 Answers to the thinking questions
+
+**Switching bcrypt → argon2?** Old `{bcrypt}` hashes still verify; new passwords are stored `{argon2}`; at a successful login an old hash is re-encoded. Nobody resets anything.
+
+**Who pays for slow hashing, and why is HTTP Basic worse?** The server, on every check. Basic makes every request a check: CPU per request, falling throughput, and an easy denial-of-service. Sessions check once (Step 6).
+
+**Encrypt passwords so support can read them?** Reversible means a stolen key (or a curious insider) reveals every password, which customers reuse elsewhere. Support triggers a reset instead.
+
+**Role or capability for the staff endpoint?** Capability: exact, stable under role changes, least privilege.
+
+**Where else can a password appear in plain text?** `.env`, terminal scrollback, PowerShell history if typed on a command line (not for the `Add-Content` generator, which stores the expression), IntelliJ run configurations, Boot's failure report. Never the application log.
+
+**What does `:self` promise, and who keeps it?** Only one's own profile. The application layer, by loading data for the current caller or comparing the owner with the caller (Phase 3).
+
+**Support agents need the full catalogue?** Only the role-to-capability mapping changes; rule and controller stay.
+
+**Exposing withdrawn products without touching `SecurityConfig`?** Call `listAllProducts()` from a public controller or another module. URL rules protect URLs, not use cases → method security (Step 4).
+
+---
+
+### 3.5 Decisions
+
+All in ADR-012: two synthetic identities in memory; passwords from `.env`, validated, hashed at startup with the delegating encoder; capabilities as constants; rules check capabilities; new staff rule.
+
+---
+
+### 3.6 Mistakes and corrections
+
+1. **Runbook advice (from Claude):** "add a rule and update ADR-011's table" for every new endpoint. An ADR records a decision and is not edited for every endpoint. The living list of access rules is the README API table plus each contract's **Access** row. Runbook corrected.
+2. Experiments still not recorded (action A3 open).
+
+---
+
+### 3.7 Open questions
+
+- The staff use case is protected by its URL only. (Step 4.)
+- `:self` ownership enforcement. (Phase 3.)
+- Disabling and locking identities; upgrading old hashes at login. (Step 5.)
+- Money formatting duplicated in two response types. (Phase 4, `Money` type.)
+
+---
+
+### 3.8 Explain-back check
+
+- [ ] Why passwords are hashed and never encrypted
+- [ ] Why SHA-256 is wrong for passwords, and what a salt defeats
+- [ ] What a work factor is, who pays for it, and why HTTP Basic makes it worse
+- [ ] The parts of `{bcrypt}$2a$10$…`, and how `{id}` allows changing algorithms
+- [ ] `UserDetailsService`, `UserDetails` and its four flags, and who builds `DaoAuthenticationProvider`
+- [ ] How unknown usernames are protected against timing attacks
+- [ ] Authority vs role, and why rules check capabilities
+- [ ] Why `:self` cannot be enforced by a URL rule
+- [ ] Why `DemoUserProperties` overrides `toString()`
+- [ ] Why `.env` values need explicit YAML mapping
+- [ ] Why the staff view is a separate endpoint and a separate type
