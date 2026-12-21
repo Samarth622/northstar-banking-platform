@@ -152,6 +152,7 @@ Further modules, migrations and delivery files are added as each phase begins.
 
 ## Documentation
 
+- [Architecture diagrams and component map](docs/blueprint/architecture-diagram.md)
 - [Architecture decision records](docs/adr)
 - [Learning log](docs/learning-log)
 - [Runbooks](docs/runbooks)
