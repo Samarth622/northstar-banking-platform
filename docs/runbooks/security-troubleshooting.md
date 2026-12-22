@@ -21,6 +21,10 @@ All `401`/`403` responses are Problem Details: `401` has `"code":"AUTHENTICATION
 | Startup fails after editing `SecurityConfig`; the last `Caused by:` mentions `anyRequest` | A rule was placed after `anyRequest()` | Rule order | Move `anyRequest().denyAll()` back to the last line |
 | `500` where `401`/`403` was expected | An MVC exception handler caught `AuthenticationException` or `AccessDeniedException` | `ApiExceptionHandler` and any catch-all handler | Never handle security exceptions in `@RestControllerAdvice`; re-throw them |
 | Browser shows its own login pop-up | A `401` with `WWW-Authenticate: Basic …` | — | Expected while HTTP Basic is used; use curl or Postman/Bruno |
+| A caller without the capability gets `200` from a protected use case | `@EnableMethodSecurity` missing, or the call does not go through the Spring proxy (called from inside the same class, or on an object created with `new`) | `SecurityConfig`; how the method is called | Enable method security; call protected methods only from other beans (ADR-013) |
+| `403` although the URL rule allows the request | The method rule on the application service denied it — defence in depth working | `@PreAuthorize` on the service method; `/api/v1/auth/session` for the caller's authorities | Grant the capability, or correct the rule if the decision changed (both layers together) |
+| `401` (not `403`) from a method rule | The caller is anonymous: `ExceptionTranslationFilter` uses the entry point | — | Expected |
+| A `@PreAuthorize` method denies everyone, even users who should pass | Typo in the authority string | The expression | Build it from `identity.api.Authorities` constants, never a literal |
 
 ## Seeing Spring Security's decisions (TRACE logging)
 

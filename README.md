@@ -187,7 +187,9 @@ curl.exe -i -u ravi.operations http://localhost:8080/api/v1/operations/products
 
 Their passwords are the `NORTHSTAR_DEMO_*` values in your `.env`. With `-u <username>` and no password, curl prompts for it, so it never lands in your shell history. HTTP Basic is used until session login replaces it.
 
-**Access rules** ([ADR-011](docs/adr/ADR-011-security-baseline-deny-by-default.md)): deny by default. Only the endpoints in the table above and the health endpoints are reachable; every other request gets `401` (not logged in) or `403` (logged in), never `404`. **A new endpoint is unreachable until its pull request adds a rule to `SecurityConfig`.**
+**Access rules** ([ADR-011](docs/adr/ADR-011-security-baseline-deny-by-default.md)): deny by default. Only the endpoints in the table above and the health endpoints are reachable; every other request gets `401` (not logged in) or `403` (logged in), never `404`. **A new endpoint is unreachable until its pull request adds a rule to `SecurityConfig`.** 
+
+Every application-service method also declares its own access with `@PreAuthorize` — a capability, `isAuthenticated()`, or `permitAll()` for public use cases ([ADR-013](docs/adr/ADR-013-method-security-on-application-services.md)) — so a use case stays protected whichever controller calls it.
 
 - Money is a decimal string with exactly two places (`"1000.00"`), always with its `currency`. Never a JSON number.
 - Errors use RFC 9457 Problem Details (`application/problem+json`) with a stable `code`; every code is listed in [error-codes](docs/api/error-codes.md). `401` and `403` use the same format.
