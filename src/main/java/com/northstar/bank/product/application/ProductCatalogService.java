@@ -21,6 +21,7 @@ public class ProductCatalogService {
         this.repository = repository;
     }
     
+    @PreAuthorize("permitAll()")
     public List<ProductSummary> listActiveProducts() {
         return repository.findByActiveTrueOrderByProductCodeAsc()
                .stream()
@@ -28,6 +29,7 @@ public class ProductCatalogService {
                .toList();
     }
     
+    @PreAuthorize("permitAll()")
     public Optional<ProductSummary> findActiveProduct(String productCode) {
         return repository.findByProductCodeAndActiveTrue(productCode)
                .map(ProductCatalogService::toSummary);
