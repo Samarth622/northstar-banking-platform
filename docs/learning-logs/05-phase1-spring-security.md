@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | In progress — Step 1-3 of 7 complete |
+| Status | In progress — Step 1-4 of 7 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 
@@ -15,7 +15,7 @@
 | 1 | How a request meets Spring Security: starter added, defaults observed, filter chain printed | ✅ Done |
 | 2 | Own `SecurityFilterChain`, deny by default; `GET /api/v1/auth/session`; 401/403 as Problem Details | ✅ Done |
 | 3 | Synthetic customer and staff identities, password encoder, staff-only product catalogue endpoint | ✅ Done |
-| 4 | Method security with `@EnableMethodSecurity` and `@PreAuthorize` | Not started |
+| 4 | Method security: `@EnableMethodSecurity`; every application-service method declares its access | ✅ Done |
 | 5 | Persistent identities: Flyway table, `UserDetailsService`, `DaoAuthenticationProvider`, disabled/locked users | Not started |
 | 6 | Sessions, login/logout, CSRF, CORS, security headers | Not started |
 | 7 | Secured Actuator, catch-all error handling, first security tests, G1 gate | Not started |
@@ -502,3 +502,113 @@ All in ADR-012: two synthetic identities in memory; passwords from `.env`, valid
 - [ ] Why `DemoUserProperties` overrides `toString()`
 - [ ] Why `.env` values need explicit YAML mapping
 - [ ] Why the staff view is a separate endpoint and a separate type
+
+---
+
+## Step 4: Method security
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e01-method-security` |
+| Completed | 2026-12-22 |
+| Time spent | Not recorded |
+
+### 4.1 What I built
+
+- `@EnableMethodSecurity` on `SecurityConfig`.
+- `ProductCatalogService.listAllProducts()`: `@PreAuthorize` with `product:catalogue:read:all` (from the `Authorities` constant).
+- `listActiveProducts()`, `findActiveProduct(...)`: `@PreAuthorize("permitAll()")`; `CurrentSessionService.currentSession()`: `@PreAuthorize("isAuthenticated()")`.
+- ADR-013; runbook and README updated.
+
+---
+
+### 4.2 Concepts in my own words
+
+**Two layers, two jobs**
+
+| | URL rule | Method rule |
+|---|---|---|
+| Protects | A URL | A use case, from every caller |
+| Runs | Filter chain, before Spring MVC | When the method is called |
+| Good for | Early rejection; one list of entry points | Defence in depth; decisions using arguments (Phase 3) |
+
+**How `@PreAuthorize` works**
+
+- Spring wraps the bean in a proxy (like `@Transactional`). The proxy's `AuthorizationManagerBeforeMethodInterceptor` evaluates the SpEL expression against the current `Authentication`; if it passes, the real method runs.
+- On denial it publishes an `AuthorizationDeniedEvent` and throws `AccessDeniedException`, which travels up through Spring MVC (ignored by `ApiExceptionHandler`) to `ExceptionTranslationFilter`: `401` for anonymous callers, `403` otherwise.
+- The interceptor runs outside the transaction by default: a denied call never opens a transaction.
+
+**Three traps**
+
+1. **Not enabled:** Spring Boot does not turn method security on. Without `@EnableMethodSecurity`, `@PreAuthorize` silently does nothing.
+2. **Self-invocation:** `this.method()` calls the object directly, not the proxy — no check. Never call a protected method from inside its own class.
+3. **Opt-in per method:** an unannotated method is open to whatever reaches it. Hence: every application-service method declares its access, `permitAll()` included, so "public" is written down.
+
+**Typo-safe expressions**
+
+- SpEL is a string; a misspelt authority compiles and denies everyone.
+- `"hasAuthority('" + Authorities.X + "')"` works because concatenated `static final String` constants are still compile-time constants.
+- Alternative for many methods: meta-annotation templates (`AnnotationTemplateExpressionDefaults` + own annotation).
+
+**Service, not controller**
+
+- A controller is one entry point; the service is the use case behind all of them. Controllers hold no business or authorization rules (blueprint 3.5).
+
+---
+
+### 4.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 4.1 | a1: staff catalogue as `ravi.operations` | `200`, both products | ⏳ Not recorded |
+| 4.1 | a2: as `asha.customer` | `403` — URL rule rejects first | ⏳ Not recorded |
+| 4.1 | b: URL rule loosened to `authenticated()`, as `asha.customer` | `403` — the method rule stops her | ⏳ Not recorded |
+| 4.1 | b: same, `@EnableMethodSecurity` removed | `200` with the withdrawn product — the annotation did nothing | ⏳ Not recorded |
+| 4.1 | c: URL rule `permitAll()`, anonymous | `401` — method denial, anonymous → entry point | ⏳ Not recorded |
+| 4.1 | d: self-invocation via a temporary public endpoint, anonymous | `2` — the check was bypassed | ⏳ Not recorded |
+| 4.1 | e: `git diff` before commit | Only the intended annotations | ⏳ Not recorded |
+| 4.2 | Public products anonymous; session as `asha.customer`; session anonymous | `200`; `200`; `401` | ⏳ Not recorded |
+| 4.1–4.2 | `mvnw verify` | `BUILD SUCCESS` | ⏳ Not recorded |
+
+---
+
+### 4.4 Answers to the thinking questions
+
+**Make sure no staff use case is left unannotated?** Annotate every application-service method, `permitAll()` included, and let an architecture test fail the build for any method without one (Phase 2).
+
+**Why on the service, not the controller?** The controller is one door; the service is what every door leads to — other controllers, modules and jobs call it directly.
+
+**Experiment d in a real bank?** "List a customer's accounts" reached without its check exposes another customer's accounts and balances: Broken Object Level Authorization, OWASP API Security risk number one.
+
+---
+
+### 4.5 Decisions
+
+All in ADR-013: URL rules and method rules together; every application-service method declares its access; constants for authority names; no annotations on controllers; no self-invocation of protected methods.
+
+---
+
+### 4.6 Mistakes and corrections
+
+None new in this step. Experiments still not recorded (action A3 open).
+
+---
+
+### 4.7 Open questions
+
+- Architecture test for unannotated application-service methods. (Phase 2.)
+- Ownership checks using method arguments; `@PostAuthorize` with `@Transactional` ordering. (Phase 3.)
+- Meta-annotation templates once there are many protected methods.
+
+---
+
+### 4.8 Explain-back check
+
+- [ ] What URL rules and method rules each protect, and why we keep both
+- [ ] The path of a call through the proxy to `@PreAuthorize` and back to `ExceptionTranslationFilter`
+- [ ] Why `@PreAuthorize` without `@EnableMethodSecurity` is dangerous
+- [ ] Why `this.listAllProducts()` skips the check, and the fix
+- [ ] Why every method gets an annotation, `permitAll()` included
+- [ ] Why a method-level denial gives an anonymous caller `401`
+- [ ] How constant concatenation keeps SpEL typo-safe
+- [ ] Why the security check runs outside the transaction

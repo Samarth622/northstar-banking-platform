@@ -3,6 +3,7 @@ package com.northstar.bank.identity.application;
 import java.util.List;
 import java.util.Objects;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
 import org.springframework.security.authentication.AuthenticationTrustResolver;
 import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
@@ -17,6 +18,7 @@ public class CurrentSessionService {
     
     private final AuthenticationTrustResolver trustResolver = new AuthenticationTrustResolverImpl();
     
+    @PreAuthorize("isAuthenticated()")
     public SessionSummary currentSession(){
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
         if(!trustResolver.isAuthenticated(authentication)){

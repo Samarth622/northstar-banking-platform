@@ -1,7 +1,10 @@
 package com.northstar.bank.product.application;
 
+import com.northstar.bank.identity.api.Authorities;
 import com.northstar.bank.product.infrastructure.AccountProductEntity;
 import com.northstar.bank.product.infrastructure.AccountProductRepository;
+
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,6 +21,7 @@ public class ProductCatalogService {
         this.repository = repository;
     }
     
+    @PreAuthorize("permitAll()")
     public List<ProductSummary> listActiveProducts() {
         return repository.findByActiveTrueOrderByProductCodeAsc()
                .stream()
@@ -25,11 +29,13 @@ public class ProductCatalogService {
                .toList();
     }
     
+    @PreAuthorize("permitAll()")
     public Optional<ProductSummary> findActiveProduct(String productCode) {
         return repository.findByProductCodeAndActiveTrue(productCode)
                .map(ProductCatalogService::toSummary);
     }
     
+    @PreAuthorize("hasAuthority('" + Authorities.PRODUCT_CATALOGUE_READ_ALL + "')")
     public List<ProductCatalogueEntry> listAllProducts() {
         return repository.findAllByOrderByProductCodeAsc().stream()
                 .map(ProductCatalogService::toCatalogueEntry)
