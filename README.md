@@ -100,6 +100,7 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
 
 - **IntelliJ run configuration:** environment variable `SPRING_PROFILES_ACTIVE=local`, VM option `-Duser.timezone=UTC`, working directory = the repository root (so `.env` is found).
 - At startup, Flyway applies any new database migrations and Hibernate validates the entities against the schema.
+- In `local` and `test`, the two synthetic identities are created at startup from the `NORTHSTAR_DEMO_*` values in `.env` ([ADR-014](docs/adr/ADR-014-persistent-identities.md)). Changing a password in `.env` takes effect on the next start. No other environment ever gets these identities.
 - **Tests currently need the Docker database running.** This is temporary; Testcontainers replaces it in Phase 2.
 - `http://localhost:8080/` itself has no page; the API lives under `/api/v1` (see [API](#api)).
 
@@ -178,14 +179,14 @@ curl.exe -i -u asha.customer http://localhost:8080/api/v1/auth/session
 curl.exe -i -u ravi.operations http://localhost:8080/api/v1/operations/products
 ```
 
-**Logging in.** Two synthetic identities exist ([ADR-012](docs/adr/ADR-012-synthetic-identities-and-capability-authorities.md)):
+**Logging in.** Identities are stored in the database ([ADR-014](docs/adr/ADR-014-persistent-identities.md)); roles bundle capabilities. In `local` and `test`, two synthetic identities exist:
 
-| Username | Who | Capability |
+| Username | Role | Capability |
 |---|---|---|
-| `asha.customer` | Customer | `customer:profile:read:self` |
-| `ravi.operations` | Staff (operations) | `product:catalogue:read:all` |
+| `asha.customer` | `CUSTOMER` | `customer:profile:read:self` |
+| `ravi.operations` | `OPERATIONS_MAKER` | `product:catalogue:read:all` |
 
-Their passwords are the `NORTHSTAR_DEMO_*` values in your `.env`. With `-u <username>` and no password, curl prompts for it, so it never lands in your shell history. HTTP Basic is used until session login replaces it.
+Their passwords are the `NORTHSTAR_DEMO_*` values in your `.env`. With `-u <username>` and no password, curl prompts for it, so it never lands in your shell history. A disabled or locked identity cannot log in. HTTP Basic is used until session login replaces it.
 
 **Access rules** ([ADR-011](docs/adr/ADR-011-security-baseline-deny-by-default.md)): deny by default. Only the endpoints in the table above and the health endpoints are reachable; every other request gets `401` (not logged in) or `403` (logged in), never `404`. **A new endpoint is unreachable until its pull request adds a rule to `SecurityConfig`.** 
 

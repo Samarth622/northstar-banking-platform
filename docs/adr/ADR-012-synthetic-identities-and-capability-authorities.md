@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Status | Accepted |
+| Status | Superseded in part by [ADR-014](ADR-014-persistent-identities.md) - identities are now stored in the databse; the password-storage and capability decisions still apply |
 | Date | 2026-12-21 |
 | Deciders | Samarth (project owner) |
 | Related | Blueprint 5.3 (authority model), 5.4 Stage A (test users), 5.2 (credential safety); ADR-011; Learning Log 05, Step 3 |
@@ -67,3 +67,7 @@ The repository must contain no secrets. Identities are synthetic and local; pers
 - Step 4: method security on application services.
 - Step 5: database-backed identities replace this configuration.
 - Any new role, or any capability granted to an additional role.
+
+## Update (2026-12-22)
+
+The in-memory identites (`DemoIdentityConfig`, `DemoUserProperties`) were replaced by database-backed identities and a startup seeder (ADR-014, Learning Log 05, Step 5). Unchanged: passwords from `.env`, hashing with the delegating encoder, capability constants, and rules that check capabilities, not roles.
