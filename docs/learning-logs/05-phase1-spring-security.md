@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | In progress — Step 1-4 of 7 complete |
+| Status | In progress — Step 1-5 of 7 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 
@@ -16,7 +16,7 @@
 | 2 | Own `SecurityFilterChain`, deny by default; `GET /api/v1/auth/session`; 401/403 as Problem Details | ✅ Done |
 | 3 | Synthetic customer and staff identities, password encoder, staff-only product catalogue endpoint | ✅ Done |
 | 4 | Method security: `@EnableMethodSecurity`; every application-service method declares its access | ✅ Done |
-| 5 | Persistent identities: Flyway table, `UserDetailsService`, `DaoAuthenticationProvider`, disabled/locked users | Not started |
+| 5 | Persistent identities: identity tables, own `UserDetailsService`, seeding, disabled/locked identities | ✅ Done |
 | 6 | Sessions, login/logout, CSRF, CORS, security headers | Not started |
 | 7 | Secured Actuator, catch-all error handling, first security tests, G1 gate | Not started |
 
@@ -612,3 +612,159 @@ None new in this step. Experiments still not recorded (action A3 open).
 - [ ] Why a method-level denial gives an anonymous caller `401`
 - [ ] How constant concatenation keeps SpEL typo-safe
 - [ ] Why the security check runs outside the transaction
+
+---
+
+## Step 5: Persistent identities
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e01-persistent-identities` |
+| Completed | 2026-12-23 |
+| Time spent | Not recorded |
+
+### 5.1 What I built
+
+- ADR-014 (committed first); ADR-012 marked superseded in part.
+- Flyway `V4`: `identity_users`, `identity_roles`, `identity_role_capabilities`, `identity_user_roles`, all constraints named, index on `identity_user_roles.role_code`.
+- Flyway `V5`: roles `CUSTOMER`, `OPERATIONS_MAKER` and their capabilities (reference data).
+- `identity.infrastructure`: `IdentityRoleEntity` (`@Immutable`), `IdentityUserEntity`, `IdentityUserRepository` (`@EntityGraph`), `IdentityRoleRepository`, `DatabaseUserDetailsService`, `PasswordEncoderConfig`, `IdentitySeedProperties`, `SyntheticIdentitySeeder`.
+- Removed: `DemoIdentityConfig`, `DemoUserProperties`, the `demo-users` mapping in `application.yml`.
+- Seeding switched on only in `application-local.yml` and `application-test.yml`.
+- Runbook and README updated.
+
+---
+
+### 5.2 Concepts in my own words
+
+**The model**
+
+- Roles are **data** that bundle capabilities. Authorities at login: `ROLE_<code>` per role plus all capabilities of those roles. Granting a capability to a role is one row — no code, no deploy.
+- Spring Security's `JdbcUserDetailsManager` schema was rejected: per-user authorities, no roles, its own naming, outside JPA validation.
+
+**The database protects itself**
+
+- `CHECK` constraints stop *every* writer (future code, scripts, manual fixes), not only the application: `{id}` prefix required, `{noop}` refused, lowercase usernames.
+- Identities are disabled, never deleted: history (transfers, approvals, audit) must keep pointing at the person who acted, and a reused username must never inherit someone else's history.
+- PostgreSQL does not index foreign keys automatically. A composite index serves its first column; `role_code` in `identity_user_roles` needs its own index (searches by role, foreign-key checks).
+
+**Reference data vs seeded data**
+
+- Roles and capabilities: identical everywhere, no secrets → Flyway.
+- Identities: carry passwords and must never exist in production as demo users → seeded at startup, only when `northstar.identity.seed.enabled=true`.
+- The seeder is idempotent: creates missing identities, re-hashes a changed `.env` password, **never** changes `enabled`/`locked` — automation must not undo a security decision.
+- It validates passwords itself and names the property, never the value (Boot's validation report would print it).
+
+**Status flags**
+
+- `enabled = false` → `isEnabled()` false; `locked = true` → `isAccountNonLocked()` false. `DaoAuthenticationProvider` checks them before the password.
+- Disabled, locked, unknown user and wrong password all give the same `401`. The reason appears only in my own TRACE log.
+- Under HTTP Basic, `loadUserByUsername` runs on every request (a query with joins plus a bcrypt check): a change takes effect immediately, at a high cost per request.
+
+**JPA**
+
+- `@ElementCollection` maps plain values (capabilities) in their own table; `@ManyToMany` + `@JoinTable` maps the user–role link; the user side owns it.
+- `Set`, not `List`: fetching two `List` collections at once fails with `MultipleBagFetchException`.
+- `@EntityGraph` loads user, roles and capabilities in **one** query — no N+1.
+- The entity is mapped to Spring Security's `User` inside the transaction. Without the entity graph *and* the transaction, lazy `roles` fail with `LazyInitializationException` (`open-in-view` is off) and every login returns `401`.
+- `created_at` is `insertable = false` so the database default fills it; `username` is `updatable = false`.
+- No `toString()` on the entity: a generated one would print the password hash.
+- **Dirty checking:** a managed entity changed inside a transaction is written at commit, without `save`.
+- `@Transactional` on `ApplicationRunner.run()` works because Spring calls it through the proxy.
+- `UsernameNotFoundException` is turned into `BadCredentialsException`, and a dummy hash check keeps the timing similar.
+
+**Layers**
+
+- `DatabaseUserDetailsService` is an adapter between a framework interface and persistence: `identity.infrastructure`, not `application`.
+
+**Data changes in psql**
+
+- Schema changes only through Flyway. Deliberate, reverted **data** changes to local synthetic identities are allowed for experiments; they must be committed, because the application only sees committed data.
+
+---
+
+### 5.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 5.1 | Flyway on startup | `V4` and `V5` applied | ⏳ Not recorded |
+| 5.1 | `\di identity_*` | 6 indexes: 4 primary keys, `uq_identity_users_username`, `ix_identity_user_roles_role_code` | ⏳ Not recorded |
+| 5.1 | Uppercase username / raw hash / `{noop}` / unknown role / bad capability | `ck_…username_format` / `ck_…password_hash_encoded` / `ck_…password_hash_not_plain` / `fk_identity_user_roles_role` / `ck_identity_role_capabilities_format` | ⏳ Not recorded |
+| 5.2 | Start with the new entities | Starts; no generated password | ⏳ Not recorded |
+| 5.2 | `@Column(name = "password")` | Schema validation: missing column | ⏳ Not recorded |
+| 5.2 | Login before seeding | `401` | ⏳ Not recorded |
+| 5.2 | SQL for one login | One `select` joining three tables; username as `?` | ⏳ Not recorded |
+| 5.3 | First start / restart | `Seeded synthetic identity …` twice / nothing | ⏳ Not recorded |
+| 5.3 | Logins and staff catalogue | As in Step 3, from the database | ⏳ Not recorded |
+| 5.3 | Stored hashes | Prefix `{bcrypt}$2a$10$` | ⏳ Not recorded |
+| 5.3 | `enabled = FALSE`, correct password | `401` without restart; `200` after re-enabling | ⏳ Not recorded |
+| 5.3 | `locked = TRUE`, correct password | `401`; `200` after unlocking | ⏳ Not recorded |
+| 5.3 | Staff capability added to `CUSTOMER` | `asha.customer` gets `200` on the staff catalogue; `403` after removal | ⏳ Not recorded |
+| 5.3 | New `.env` password | `Updated the password hash …`, `update` without `save`; old `401`, new `200` | ⏳ Not recorded |
+| 5.3 | `short` password | Startup fails, property named, value not printed | ⏳ Not recorded |
+| 5.1–5.3 | `mvnw verify` | `BUILD SUCCESS` | ⏳ Not recorded |
+
+---
+
+### 5.4 Answers to the thinking questions
+
+**Why `CHECK` constraints when the app never writes bad values?** The app is one writer among many (future code, scripts, manual fixes); one bad row is a usable plain-text password.
+
+**Roles in a migration, identities not?** Roles: the permission model, identical everywhere, no secrets. Identities: passwords, and environment-specific.
+
+**Disable instead of delete?** History must keep pointing at the person who acted; a reused username must not inherit it.
+
+**Why the extra `role_code` index?** A composite index serves its first column only; searches by role and foreign-key checks need `role_code` indexed. In `identity_role_capabilities` it is already first in the primary key.
+
+**Who hid "unknown user"?** `DaoAuthenticationProvider`: converts it to bad credentials and runs a dummy hash check against timing attacks.
+
+**No `@EntityGraph`, no `@Transactional`?** `LazyInitializationException` on `getRoles()`; every login `401`, with a stack trace.
+
+**Why `infrastructure`?** It adapts a framework interface to persistence; no use case, no business rule.
+
+**Why no restart after disabling?** Basic runs `loadUserByUsername` on every request: immediate effect, high cost per request. Sessions (Step 6) check once — and raise the question of existing sessions.
+
+**Why reset passwords but not status?** `.env` owns synthetic passwords; status is a security decision automation must never undo.
+
+**One `INSERT` grants a staff capability?** Strength: permissions are data. Danger: invisible privilege escalation. Phase 8: maker-checker approval and audit for role changes.
+
+---
+
+### 5.5 Decisions
+
+All in ADR-014: four identity tables; roles bundle capabilities; constraints in the database; roles as Flyway reference data; identities seeded only in `local`/`test`, idempotently, never touching status; disabled and locked identities cannot authenticate.
+
+---
+
+### 5.6 Mistakes and corrections
+
+None new in this step. Experiments still not recorded (action A3 open).
+
+---
+
+### 5.7 Open questions
+
+- What happens to existing sessions when an identity is disabled? (Step 6.)
+- Automatic lockout after repeated failed logins. (Phase 10.)
+- Maker-checker and audit for identity and role changes. (Phase 8.)
+- Hash upgrade at login (`UserDetailsPasswordService`). (Phase 10.)
+- Customer self-registration creates identities. (Phase 3.)
+- Tests seed into the shared Docker database. (Testcontainers, Phase 2.)
+
+---
+
+### 5.8 Explain-back check
+
+- [ ] The four identity tables and how authorities are built from them
+- [ ] Why roles are data, and the danger that brings
+- [ ] Which rules the database enforces, and why it enforces them at all
+- [ ] Why identities are disabled, never deleted
+- [ ] Why PostgreSQL needed `ix_identity_user_roles_role_code`
+- [ ] Reference data vs seeded data, and why demo identities are not in a migration
+- [ ] What the seeder does, and what it must never do
+- [ ] `enabled` vs `locked`, and why both give the same `401` as a wrong password
+- [ ] `@ElementCollection`, `@ManyToMany`/`@JoinTable`, and why `Set`
+- [ ] The N+1 problem and how `@EntityGraph` avoids it
+- [ ] When `LazyInitializationException` happens, and the two defences
+- [ ] Dirty checking
+- [ ] Why `loadUserByUsername` runs on every request under HTTP Basic
