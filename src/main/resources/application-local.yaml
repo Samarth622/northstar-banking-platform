@@ -18,3 +18,8 @@ logging:
 northstar:
   bank:
     display-name: Northstar Retail Bank (local)
+  identity:
+    seed:
+      enabled: true
+      customer-password: "${NORTHSTAR_DEMO_CUSTOMER_PASSWORD}"
+      staff-password: "${NORTHSTAR_DEMO_STAFF_PASSWORD}"

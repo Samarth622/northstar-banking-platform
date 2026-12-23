@@ -9,5 +9,7 @@ public interface IdentityUserRepository extends Repository<IdentityUserEntity, L
     
     @EntityGraph(attributePaths = {"roles", "roles.capabilities"})
     Optional<IdentityUserEntity> findByUsername(String username);
+    
+    IdentityUserEntity save(IdentityUserEntity identity);
 
 }
