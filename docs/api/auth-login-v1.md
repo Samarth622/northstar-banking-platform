@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | Module | `identity` |
-| Status | Accepted — to be implemented in Assignment 5, Step 6 |
+| Status | Accepted — implemented in Assignment 5, Step 6 |
 | Base path | `/api/v1/auth` (blueprint 6.2) |
 | Decision | [ADR-004](../adr/ADR-004-session-authentication-first.md) |
 

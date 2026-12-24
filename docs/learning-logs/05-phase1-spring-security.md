@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | In progress — Step 1-5 of 7 complete |
+| Status | In progress — Step 1-6 of 7 complete |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 
@@ -17,7 +17,7 @@
 | 3 | Synthetic customer and staff identities, password encoder, staff-only product catalogue endpoint | ✅ Done |
 | 4 | Method security: `@EnableMethodSecurity`; every application-service method declares its access | ✅ Done |
 | 5 | Persistent identities: identity tables, own `UserDetailsService`, seeding, disabled/locked identities | ✅ Done |
-| 6 | Sessions, login/logout, CSRF, CORS, security headers | Not started |
+| 6 | Sessions login and logout, CSRF tokens, cookie flags, security headers, CORS check | ✅ Done |
 | 7 | Secured Actuator, catch-all error handling, first security tests, G1 gate | Not started |
 
 ---
@@ -768,3 +768,154 @@ None new in this step. Experiments still not recorded (action A3 open).
 - [ ] When `LazyInitializationException` happens, and the two defences
 - [ ] Dirty checking
 - [ ] Why `loadUserByUsername` runs on every request under HTTP Basic
+
+---
+
+## Step 6: Sessions, login, logout and CSRF
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e01-session-login` |
+| Completed | 2026-12-24 |
+| Time spent | Not recorded |
+
+### 6.1 What I built
+
+- ADR-004 (number reserved by the blueprint), contract `docs/api/auth-login-v1.md`, two new error codes — committed before the code.
+- `SecurityConfig`: `httpBasic` removed; `formLogin` at `POST /api/v1/auth/login` with JSON handlers and no generated page; `logout` at `POST /api/v1/auth/logout` → `204`; `NullRequestCache`; CSP `default-src 'none'; frame-ancestors 'none'` and `Referrer-Policy: no-referrer`; rules for the login flow.
+- `identity.api`: `CsrfController` + `CsrfTokenResponse` (`GET /api/v1/auth/csrf`), `LoginSuccessHandler`, `LoginFailureHandler`.
+- `ApiProblems`: `LOGIN_FAILED`, `CSRF_TOKEN_INVALID`; the access-denied handler answers CSRF failures with their own code; the entry point no longer sends `WWW-Authenticate`.
+- Session cookie: `HttpOnly`, `SameSite=Strict`, `Secure` (off only in `local`/`test`), idle timeout 15 minutes.
+- ADR-011 updated; runbook and README updated.
+
+---
+
+### 6.2 Concepts in my own words
+
+**Sessions**
+
+- Login checks the password once, stores the `SecurityContext` in an `HttpSession`, and sets `JSESSIONID`. Later requests are authenticated by the cookie: no password, no bcrypt.
+- The session ID **is** the credential now; every defence in this step protects it.
+
+**CSRF**
+
+- Browsers attach cookies to every request to a site, including requests started by other sites. A forged form can therefore send an authenticated request.
+- Defence: a secret synchronizer token that the attacking page cannot read (same-origin policy), required for every unsafe method — **including login** (login CSRF would log the victim into the attacker's account) and logout.
+- The expected token lives in the session (`HttpSessionCsrfTokenRepository`); non-browser clients fetch it from `GET /api/v1/auth/csrf` and send it as `X-CSRF-TOKEN`.
+- The value changes on every call (`XorCsrfTokenRequestAttributeHandler`, BREACH protection); all values stay valid until rotation.
+- The token rotates at login and logout: anything known before authentication is useless after it.
+- Future single-page client: `csrf.spa()` (cookie-based token).
+
+**Session fixation**
+
+- A session ID that existed before login might be known to an attacker. Changing it at login makes it worthless.
+- Since Spring Security 6 the authentication **mechanism** must invoke the session-fixation and CSRF strategies. Form login does; a hand-written login controller must remember to — which is why form login with JSON handlers was chosen.
+
+**Form login as an API**
+
+- `loginPage(...)` set to our own URL stops Spring from generating an HTML page; success and failure handlers replace redirects with JSON.
+- The success handler reuses `CurrentSessionService`, so the login response and `/auth/session` can never drift apart.
+- The failure handler ignores the exception: wrong password, unknown user, disabled and locked all give the same `401 LOGIN_FAILED`.
+- Form login reads fields with `request.getParameter`, which includes the query string — credentials in URLs end up in logs (hardening later).
+
+**Request cache**
+
+- Spring normally saves a rejected request in the session for a redirect after login. An API never redirects, and anonymous `401`s must not create sessions (memory exhaustion). `NullRequestCache` — not `disable()`, which would fall back to a session-based cache.
+
+**Cookie flags and headers**
+
+- `HttpOnly` (no JavaScript access), `Secure` (HTTPS only), `SameSite=Strict` (not sent on requests started by other sites — even a link from an email), 15-minute idle timeout. Secure by default; only `local`/`test` relax `Secure`.
+- CSP `default-src 'none'; frame-ancestors 'none'`: a response rendered as HTML can load and run nothing and cannot be framed. `Referrer-Policy: no-referrer`. Spring's defaults stay: `nosniff`, `X-Frame-Options: DENY`, `Cache-Control: no-store` (nothing personal kept in browser or proxy caches), HSTS over HTTPS.
+- No `WWW-Authenticate` on `401`: no standard scheme exists for cookie sessions (documented deviation).
+
+**CORS**
+
+- Enforced by browsers only; it protects users' browsers, not the API against curl or servers. No configuration = foreign pages cannot read responses. A preflight falls through to `denyAll`.
+
+**The status gap**
+
+- Status is checked at login, not per request: an existing session survives disabling until the idle timeout. Blueprint checklist: sessions must be invalidated on sensitive account changes → Phase 8.
+
+---
+
+### 6.3 Experiments
+
+| Mini-step | Experiment | Expected behaviour | Result |
+|---|---|---|---|
+| 6.2 | a/b: `GET /auth/csrf` with a cookie jar | Token returned; `JSESSIONID` created | ⏳ Not recorded |
+| 6.2 | c/d: login with the token | `200` with the session summary; `JSESSIONID` **changed** | ⏳ Not recorded |
+| 6.2 | e/f: `/auth/session`, staff catalogue with the cookie | `200`; `403 ACCESS_DENIED` | ⏳ Not recorded |
+| 6.2 | g: logout with the pre-login token | `403 CSRF_TOKEN_INVALID` | ⏳ Not recorded |
+| 6.2 | h/i: logout with a fresh token; `/auth/session` afterwards | `204`; `401` | ⏳ Not recorded |
+| 6.2 | j/k/l: wrong password; no token; disabled identity | `401 LOGIN_FAILED`; `403 CSRF_TOKEN_INVALID`; `401 LOGIN_FAILED` | ⏳ Not recorded |
+| 6.2 | m/n/o: `-u` (Basic); anonymous `/auth/session`; public products | `401` without `WWW-Authenticate`; `401` without `Set-Cookie`; `200` | ⏳ Not recorded |
+| 6.3 | a: login `Set-Cookie` in `local` | `HttpOnly; SameSite=Strict`, no `Secure` | ⏳ Not recorded |
+| 6.3 | b: `secure: true` locally | `Secure` appears | ⏳ Not recorded |
+| 6.3 | c: 1-minute timeout, 90 s idle | `401` | ⏳ Not recorded |
+| 6.3 | d: response headers | CSP, `Referrer-Policy`, `nosniff`, `X-Frame-Options`, `no-store` | ⏳ Not recorded |
+| 6.3 | e/f: preflight and GET from a foreign origin | `401`, no CORS headers; `200` without `Access-Control-Allow-Origin` | ⏳ Not recorded |
+| 6.3 | g: disable while logged in | Existing session `200`; new login `401` | ⏳ Not recorded |
+| 6.2–6.3 | `mvnw verify` | `BUILD SUCCESS` | ⏳ Not recorded |
+
+---
+
+### 6.4 Answers to the thinking questions
+
+**Forged login?** The victim works inside the attacker's account; whatever they enter is readable by the attacker later.
+
+**Why change the session ID; why is a hand-written controller risky?** A pre-login ID may be known to an attacker. Since Spring Security 6, the mechanism must invoke the fixation and CSRF strategies and save the context; forgetting one fails silently.
+
+**Does missing CORS stop curl?** No — browsers enforce CORS. It protects users' browsers from foreign pages reading responses.
+
+**Closing the 15-minute gap?** Per-request status check (one query per request, custom filter) or per-user session tracking with expiry on disable (requires disabling through the application — Phase 8). Short timeouts only narrow the window.
+
+**Why rotate the CSRF token at login?** Same logic as the session ID: nothing known before authentication stays valid after it.
+
+**Why must anonymous `401`s not create sessions?** Every session costs memory until it times out: a loop of anonymous requests would exhaust it.
+
+**`?password=` over HTTPS?** URLs are stored in access, proxy and monitoring logs, history and bookmarks, and leak via `Referer`.
+
+**`SameSite=Strict` and an email link?** Cookie not sent on that first request; she looks logged out. Chosen anyway: sessions should not continue from external links, strongest CSRF layer, same-site client.
+
+**Why `no-store`?** Personal and financial data must not stay in browser or proxy caches.
+
+**Which checklist line does the gap break?** "Session invalidation on logout and sensitive account state changes." Fifteen minutes is enough to move money; acceptable only until Phase 8 provides the disabling use case.
+
+---
+
+### 6.5 Decisions
+
+All in ADR-004: form login with JSON handlers; session cookie flags and timeout; CSRF via session-stored token, `/auth/csrf` endpoint, rotation at login and logout; no HTTP Basic, no login page, no request cache; no `WWW-Authenticate`; no CORS until a browser client exists; known status gap until Phase 8.
+
+---
+
+### 6.6 Mistakes and corrections
+
+None new in this step. Experiments still not recorded (action A3 open).
+
+---
+
+### 6.7 Open questions
+
+- Expire sessions when an identity is disabled or locked. (Phase 8.)
+- Rate limiting on login; reject credentials in the query string. (Phase 10.)
+- Shared session storage for several instances. (Phase 11.)
+- HSTS and `Secure` cookies behind a TLS-terminating proxy (forwarded headers). (Phase 11.)
+- A browser single-page client: `csrf.spa()` and an explicit CORS allowlist.
+- Limit concurrent sessions per identity?
+
+---
+
+### 6.8 Explain-back check
+
+- [ ] How session login works, and why the session ID is now the credential
+- [ ] A CSRF attack on a bank, and how the synchronizer token stops it
+- [ ] Why login and logout need a CSRF token too
+- [ ] Why the CSRF token value changes on every call, and why it rotates at login and logout
+- [ ] Session fixation, and why form login was chosen over a hand-written controller
+- [ ] What the request cache is and why an API turns it off
+- [ ] `HttpOnly`, `Secure`, `SameSite=Strict` and the idle timeout — what each prevents
+- [ ] The two added headers and the defaults that stay
+- [ ] What CORS does and does not protect
+- [ ] Why there is no `WWW-Authenticate` header
+- [ ] The disabled-identity gap and the two ways to close it

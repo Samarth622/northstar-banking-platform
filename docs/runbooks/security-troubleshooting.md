@@ -1,34 +1,49 @@
 # Runbook: security problems (401, 403, login)
 
-**Applies to:** local development. **Current state:** own deny-by-default chain (ADR-011), method security (ADR-013), HTTP Basic, and identities stored in the database (ADR-014). In `local` and `test` the seeder creates `asha.customer` and `ravi.operations` at startup, with the `NORTHSTAR_DEMO_*` passwords from `.env`.
+**Applies to:** local development. **Current state:** own deny-by-default chain (ADR-011), method security (ADR-013), identities in the database (ADR-014), and session login with CSRF tokens (ADR-004). In `local` and `test` the seeder creates `asha.customer` and `ravi.operations`. The login flow is in the README (API → Logging in).
 
 All `401`/`403` responses are Problem Details: `401` has `"code":"AUTHENTICATION_REQUIRED"`, `403` has `"code":"ACCESS_DENIED"`.
 
 ## Diagnosis table
 
+**Login and session**
+
 | What you see | Likely cause | First check | Fix |
 |---|---|---|---|
-| `401` for every login | Wrong username (Spring Boot's `user` no longer exists), or the identities were never seeded (e.g. after `docker compose down -v` with seeding off) | Startup log: `Seeded synthetic identity …`; `SELECT username FROM identity_users;` | Use `asha.customer` / `ravi.operations`; make sure `northstar.identity.seed.enabled: true` is in the profile file |
-| `401` for one identity with the correct password | The identity is disabled or locked | `SELECT username, enabled, locked FROM identity_users;` | Locally only, and deliberately: `UPDATE identity_users SET enabled = TRUE, locked = FALSE WHERE username = '…';` The seeder never does this |
-| `401` for a synthetic identity with the expected password | The typed value differs from `.env` (extra space), or `.env` changed and the app hasn't restarted | `Select-String -Path .env -Pattern NORTHSTAR_DEMO` | Copy without spaces; restart (the seeder re-hashes a changed password) |
-| `401` for every login, `LazyInitializationException` in the log | Roles were read outside a transaction | `@Transactional(readOnly = true)` and `@EntityGraph` in `DatabaseUserDetailsService` / `IdentityUserRepository` | Restore both |
-| Several `select` statements per login in the SQL log | `@EntityGraph` missing: N+1 queries | `IdentityUserRepository.findByUsername` | Restore `@EntityGraph(attributePaths = {"roles", "roles.capabilities"})` |
-| Startup fails: `northstar.identity.seed.…-password must be set to at least 12 characters` | The `NORTHSTAR_DEMO_*` value is missing, `change-me`, or too short | `.env` | Generate a random value (README, Getting started) |
-| Startup fails: `Could not resolve placeholder 'NORTHSTAR_DEMO_…'` | Variable missing from `.env`, or the profile file doesn't import `.env` | `.env`; `spring.config.import` in `application-local.yml` / `application-test.yml` | Add the variable |
-| Startup fails: `Role … does not exist: has Flyway V5 been applied?` | Migrations missing or failed | `SELECT version, success FROM flyway_schema_history ORDER BY installed_rank;` | Fix the migration problem first (database runbook) |
-| `Using generated security password` appears | No `UserDetailsService` bean: `DatabaseUserDetailsService` removed or outside `com.northstar.bank` | Package of `DatabaseUserDetailsService` | Restore it — Boot's generated user must never come back |
-| `401`/`403` on an endpoint you just added | No rule for it: it falls through to `denyAll` (ADR-011) | `SecurityConfig` | Add a rule **above** `anyRequest().denyAll()`; record it in the README API table and the contract's **Access** row |
-| `403 ACCESS_DENIED` for a staff user on a staff endpoint | The identity's roles lack the **capability** the rule requires | `GET /api/v1/auth/session` as that identity | Locally: add the capability to the role (data). Permanently: a Flyway migration, reviewed in a PR (audited workflow from Phase 8) |
-| `403` although the URL rule allows the request | The method rule on the application service denied it | `@PreAuthorize` on the service method; `/api/v1/auth/session` | Grant the capability, or correct both layers together |
-| A caller without the capability gets `200` from a protected use case | `@EnableMethodSecurity` missing, or the call bypasses the proxy (same class, or `new`) | `SecurityConfig`; how the method is called | Enable method security; call protected methods only from other beans (ADR-013) |
-| `401` (not `403`) from a method rule | The caller is anonymous: `ExceptionTranslationFilter` uses the entry point | — | Expected |
-| A `@PreAuthorize` method denies everyone | Typo in the authority string | The expression | Build it from `identity.api.Authorities` constants |
-| `401`/`403` for a path that doesn't exist, instead of `404` | By design: `denyAll` hides which paths exist | — | — |
-| `403 ACCESS_DENIED` on `POST`/`PUT`/`PATCH`/`DELETE`, even without logging in | `CsrfFilter`: no valid CSRF token; it runs before authentication | The HTTP method | Expected until Step 6. **Never disable CSRF to make it go away** |
-| `401` with an **empty** body | The entry point is not wired on `httpBasic` or `exceptionHandling` | `SecurityConfig` | Set it on both |
-| Startup fails after editing `SecurityConfig`; the last `Caused by:` mentions `anyRequest` | A rule after `anyRequest()` | Rule order | Move `anyRequest().denyAll()` back to the last line |
-| `500` where `401`/`403` was expected | An MVC exception handler caught `AuthenticationException` or `AccessDeniedException` | `ApiExceptionHandler` and any catch-all | Never handle security exceptions in `@RestControllerAdvice`; re-throw them |
-| Browser shows its own login pop-up | A `401` with `WWW-Authenticate: Basic …` | — | Expected while HTTP Basic is used; use curl or Postman/Bruno |
+| `401 LOGIN_FAILED` | Wrong username or password, identity disabled or locked, or not seeded | Startup log: `Seeded synthetic identity …`; `SELECT username, enabled, locked FROM identity_users;`; the `.env` value | Correct the credentials; locally, re-enable deliberately |
+| `403 CSRF_TOKEN_INVALID` | No `X-CSRF-TOKEN` header; a token from **before** login or logout (it rotates); a token from another session or cookie jar | When and with which jar the token was fetched | `GET /api/v1/auth/csrf` again with the **same** jar, send it as `X-CSRF-TOKEN`. **Never disable CSRF** |
+| `401 AUTHENTICATION_REQUIRED` right after a successful login | The session cookie was not sent: `-b $jar` missing, a different jar file, or `Secure` cookies over plain HTTP | `Select-String -Path $jar -Pattern JSESSIONID`; `server.servlet.session.cookie.secure` in the profile | Send the jar; `local`/`test` must have `secure: false` |
+| `401` after some time without requests | The session expired (15 minutes idle) | Time since the last request | Log in again |
+| Everyone is logged out after a restart | Sessions live in the server's memory | — | Expected (shared storage: Phase 11) |
+| A disabled or locked identity still works with its existing session | Known gap: status is checked at login only (ADR-004) | — | Wait for the timeout or restart the app; the real fix is Phase 8 |
+| `GET /api/v1/auth/login` gives `401` | Login is `POST` only; there is no login page by design | The HTTP method | Use `POST` with form fields |
+| A browser blocks the API from another origin | No CORS configuration, by design (ADR-004) | — | Expected until a browser client exists; then an explicit allowlist |
+
+**Identities and seeding**
+
+| What you see | Likely cause | First check | Fix |
+|---|---|---|---|
+| `401` for every login, `LazyInitializationException` in the log | Roles read outside a transaction | `@Transactional` and `@EntityGraph` in `DatabaseUserDetailsService` / `IdentityUserRepository` | Restore both |
+| Several `select` statements per login | `@EntityGraph` missing (N+1) | `IdentityUserRepository.findByUsername` | Restore it |
+| Startup fails: `northstar.identity.seed.…-password must be set to at least 12 characters` | `NORTHSTAR_DEMO_*` missing, `change-me` or too short | `.env` | Generate a random value |
+| Startup fails: `Could not resolve placeholder 'NORTHSTAR_DEMO_…'` | Variable missing, or the profile file doesn't import `.env` | `.env`; `spring.config.import` | Add the variable |
+| Startup fails: `Role … does not exist: has Flyway V5 been applied?` | Migrations missing or failed | `flyway_schema_history` | Fix migrations first (database runbook) |
+| `Using generated security password` appears | No `UserDetailsService` bean | Package of `DatabaseUserDetailsService` | Restore it |
+
+**Rules and errors**
+
+| What you see | Likely cause | First check | Fix |
+|---|---|---|---|
+| `401`/`403` on an endpoint you just added | No rule: falls through to `denyAll` | `SecurityConfig` | Add a rule **above** `anyRequest().denyAll()`; record it in the README API table and the contract's **Access** row |
+| `403 ACCESS_DENIED` for a staff identity on a staff endpoint | The identity's roles lack the capability | `GET /api/v1/auth/session` as that identity | Locally: role capability (data). Permanently: a reviewed migration |
+| `403` although the URL rule allows the request | The method rule denied it | `@PreAuthorize` on the service method | Grant the capability, or correct both layers |
+| A caller without the capability gets `200` from a protected use case | `@EnableMethodSecurity` missing, or the proxy bypassed (same class, `new`) | `SecurityConfig`; how the method is called | Enable; call protected methods only from other beans |
+| `401` (not `403`) from a method rule | The caller is anonymous | — | Expected |
+| A `@PreAuthorize` method denies everyone | Typo in the authority string | The expression | Use `Authorities` constants |
+| `401`/`403` for a path that doesn't exist | By design: `denyAll` hides which paths exist | — | — |
+| `401`/`403` with an **empty** body | Entry point or access-denied handler not wired in `exceptionHandling`, or login handlers missing | `SecurityConfig` | Restore them |
+| Startup fails after editing `SecurityConfig`; `Caused by:` mentions `anyRequest` | A rule after `anyRequest()` | Rule order | `anyRequest().denyAll()` last |
+| `500` where `401`/`403` was expected | An MVC handler caught a security exception | `ApiExceptionHandler`, any catch-all | Re-throw security exceptions |
 
 ## Seeing Spring Security's decisions (TRACE logging)
 
@@ -56,6 +71,7 @@ In IntelliJ, add `LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_SECURITY=TRACE` to the run c
 | `Invoking <FilterName> (n/N)` | Each request | Which filter runs, and how far the request got |
 | `Set SecurityContextHolder to ...` | Each request | Who the caller is: anonymous, or an authenticated token with its authorities |
 | `Credentials=[PROTECTED]` | In the line above | Passwords are never printed. If you ever see one, stop and report it |
+| `Changed session id from … to …` | At login | Session-fixation protection at work. The IDs are secrets: never copy them out of the log |
 
 **Switch off:**
 
