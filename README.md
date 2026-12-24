@@ -169,24 +169,37 @@ Base path: `/api/v1`. Every endpoint has a contract in [docs/api](docs/api), wri
 |---|---|---|---|---|
 | `GET` | `/api/v1/products` | List active savings products | Public | [products-v1](docs/api/products-v1.md) |
 | `GET` | `/api/v1/products/{productCode}` | Read one active product | Public | [products-v1](docs/api/products-v1.md) |
+| `GET` | `/api/v1/auth/csrf` | CSRF token for the next state-changing request | Public | [auth-login-v1](docs/api/auth-login-v1.md) |
+| `POST` | `/api/v1/auth/login` | Log in (form fields `username`, `password`) | Public, CSRF token | [auth-login-v1](docs/api/auth-login-v1.md) |
+| `POST` | `/api/v1/auth/logout` | Log out | CSRF token | [auth-login-v1](docs/api/auth-login-v1.md) |
 | `GET` | `/api/v1/auth/session` | Who the server thinks you are | Logged in | [auth-session-v1](docs/api/auth-session-v1.md) |
 | `GET` | `/api/v1/operations/products` | Full catalogue, including withdrawn products (staff) | `product:catalogue:read:all` | [operations-products-v1](docs/api/operations-products-v1.md) |
 
 ```powershell
 curl.exe -i http://localhost:8080/api/v1/products
 curl.exe -i http://localhost:8080/api/v1/products/NRB_SAVINGS_BASIC
-curl.exe -i -u asha.customer http://localhost:8080/api/v1/auth/session
-curl.exe -i -u ravi.operations http://localhost:8080/api/v1/operations/products
 ```
 
-**Logging in.** Identities are stored in the database ([ADR-014](docs/adr/ADR-014-persistent-identities.md)); roles bundle capabilities. In `local` and `test`, two synthetic identities exist:
+**Logging in** ([ADR-004](docs/adr/ADR-004-session-authentication-first.md)). The API uses a server-side session: log in once, then send the session cookie. State-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) — login and logout included — also need a CSRF token, which rotates at login and logout. With curl in PowerShell:
 
-| Username | Role | Capability |
-|---|---|---|
-| `asha.customer` | `CUSTOMER` | `customer:profile:read:self` |
-| `ravi.operations` | `OPERATIONS_MAKER` | `product:catalogue:read:all` |
+```powershell
+$jar = "$env:TEMP\northstar-cookies.txt"   # holds your session ID: never share it, delete it afterwards
+$password = (Select-String -Path .env -Pattern '^NORTHSTAR_DEMO_CUSTOMER_PASSWORD=').Line.Split('=', 2)[1]
 
-Their passwords are the `NORTHSTAR_DEMO_*` values in your `.env`. With `-u <username>` and no password, curl prompts for it, so it never lands in your shell history. A disabled or locked identity cannot log in. HTTP Basic is used until session login replaces it.
+# 1. CSRF token  2. log in  3. fresh token (the old one rotated)
+$csrf = curl.exe -s -c $jar -b $jar http://localhost:8080/api/v1/auth/csrf | ConvertFrom-Json
+curl.exe -s -i -c $jar -b $jar -H "X-CSRF-TOKEN: $($csrf.token)" --data-urlencode "username=asha.customer" --data-urlencode "password=$password" http://localhost:8080/api/v1/auth/login
+$csrf = curl.exe -s -c $jar -b $jar http://localhost:8080/api/v1/auth/csrf | ConvertFrom-Json
+
+# Use the session
+curl.exe -s -i -b $jar http://localhost:8080/api/v1/auth/session
+
+# Log out and clean up
+curl.exe -s -i -c $jar -b $jar -X POST -H "X-CSRF-TOKEN: $($csrf.token)" http://localhost:8080/api/v1/auth/logout
+Remove-Item $jar; Remove-Variable password, csrf
+```
+
+For the staff identity use `ravi.operations` and `NORTHSTAR_DEMO_STAFF_PASSWORD`. The password is read into a variable, so your shell history stores `$password`, not the value.
 
 **Access rules** ([ADR-011](docs/adr/ADR-011-security-baseline-deny-by-default.md)): deny by default. Only the endpoints in the table above and the health endpoints are reachable; every other request gets `401` (not logged in) or `403` (logged in), never `404`. **A new endpoint is unreachable until its pull request adds a rule to `SecurityConfig`.** 
 

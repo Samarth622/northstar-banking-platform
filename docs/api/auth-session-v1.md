@@ -11,11 +11,7 @@
 
 Returns a summary of the caller who is currently authenticated (blueprint 6.2). It is the simplest way to check *who the server thinks you are*.
 
-**Authentication:** HTTP Basic for now (temporary, ADR-011). With curl, let curl prompt for the password:
-
-```powershell
-curl.exe -i -u user http://localhost:8080/api/v1/auth/session
-```
+**Authentication:** the session cookie from [`POST /api/v1/auth/login`](auth-login-v1.md) ([ADR-004](../adr/ADR-004-session-authentication-first.md)).
 
 **Response `200 OK`**
 

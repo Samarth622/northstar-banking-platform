@@ -3,6 +3,7 @@ spring:
     name: northstar-banking-platform
   profiles:
     active: local
+    password: "${NORTHSTAR_DB_PASSWORD}"
   jpa:
     hibernate:
       ddl-auto: validate
@@ -35,3 +36,12 @@ northstar:
     currency: INR
   transfer:
     max-per-transaction: "100000.00"
+
+server:
+  servlet:
+    session:
+      timeout: 15m
+      cookie:
+        http-only: true
+        secure: true
+        same-site: strict

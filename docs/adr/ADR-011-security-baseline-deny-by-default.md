@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Status | Accepted |
+| Status | Accepted — the temporary HTTP Basic decision is superseded by [ADR-004](ADR-004-session-authentication-first.md) |
 | Date | 2026-12-19 |
 | Deciders | Samarth (project owner) |
 | Related | Blueprint 5.2 (deny by default), 6.2 (`/auth/session`), 6.4 (products access decision), 6.9 (error model), 10.2 ticket 7; ADR-010; Learning Log 05, Step 2 |
@@ -79,3 +79,7 @@ Option 3. One `SecurityFilterChain` bean with these rules, evaluated top to bott
 - Step 6: session login replaces HTTP Basic; CSRF and session settings are revisited.
 - Step 7: Actuator access and health details.
 - Any request to make an additional endpoint public.
+
+## Update (2026-12-24)
+
+HTTP Basic was replaced by session login (ADR-004). Rule 4 (`GET /api/v1/auth/session`) is unchanged; the chain gained rules for `GET /api/v1/auth/csrf` and `POST /api/v1/auth/login` / `logout` (public) and for the staff catalogue (ADR-012). `401` responses no longer carry `WWW-Authenticate`. The current list of rules is the README API table and each contract's **Access** row.

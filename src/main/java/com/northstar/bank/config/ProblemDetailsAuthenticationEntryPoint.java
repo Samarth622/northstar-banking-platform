@@ -15,8 +15,6 @@ import jakarta.servlet.http.HttpServletResponse;
 
 @Component
 public class ProblemDetailsAuthenticationEntryPoint implements AuthenticationEntryPoint {
-
-    private static final String BASIC_CHALLENGE = "Basic realm=\"northstar\"";
     
     private final ProblemDetailResponseWriter writer;
     
@@ -27,7 +25,6 @@ public class ProblemDetailsAuthenticationEntryPoint implements AuthenticationEnt
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response,
         AuthenticationException authException) throws IOException {
-            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, BASIC_CHALLENGE);
             writer.write(response, ApiProblems.authenticationRequired(request));
         }
     

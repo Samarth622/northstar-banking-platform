@@ -12,7 +12,11 @@ public final class ApiProblems {
     public static final String RESOURCE_NOT_AVAILABLE = "RESOURCE_NOT_AVAILABLE";
     public static final String AUTHENTICATION_REQUIRED = "AUTHENTICATION_REQUIRED";
     public static final String ACCESS_DENIED = "ACCESS_DENIED";
+    public static final String LOGIN_FAILED = "LOGIN_FAILED";
+    public static final String CSRF_TOKEN_INVALID = "CSRF_TOKEN_INVALID";
     
+    private static final String LOGIN_FAILED_DETAIL = "The login attempt failed.";
+    private static final String CSRF_TOKEN_INVALID_DETAIL = "A valid CSRF token is required for this request.";
     private static final String AUTHENTICATION_REQUIRED_DETAIL = "Authentication is required to access this resource.";
     private static final String ACCESS_DENIED_DETAIL = "You do not have permission to perform this action.";
     
@@ -29,6 +33,14 @@ public final class ApiProblems {
     
     public static ProblemDetail accessDenied(HttpServletRequest request){
         return create(HttpStatus.FORBIDDEN, ACCESS_DENIED_DETAIL, ACCESS_DENIED, request);
+    }
+    
+    public static ProblemDetail loginFailed(HttpServletRequest request){
+        return create(HttpStatus.UNAUTHORIZED, LOGIN_FAILED_DETAIL, LOGIN_FAILED, request);
+    }
+    
+    public static ProblemDetail csrfTokenInvalid(HttpServletRequest request){
+        return create(HttpStatus.FORBIDDEN, CSRF_TOKEN_INVALID_DETAIL, CSRF_TOKEN_INVALID, request);
     }
     
     private static ProblemDetail create(HttpStatus status, String detail, String code, HttpServletRequest request){
