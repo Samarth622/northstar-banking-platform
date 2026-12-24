@@ -2,8 +2,10 @@ package com.northstar.bank.config;
 
 import java.io.IOException;
 
+import org.springframework.http.ProblemDetail;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.stereotype.Component;
 
 import com.northstar.bank.shared.error.ApiProblems;
@@ -24,6 +26,9 @@ public class ProblemDetailsAccessDeniedHandler implements AccessDeniedHandler {
     @Override
     public void handle(HttpServletRequest request, HttpServletResponse response,
                 AccessDeniedException accessDeniedException) throws IOException {
-        writer.write(response, ApiProblems.accessDenied(request));
+        ProblemDetail problem = accessDeniedException instanceof CsrfException
+                ? ApiProblems.csrfTokenInvalid(request)
+                : ApiProblems.accessDenied(request);
+        writer.write(response, problem);
     }
 }
