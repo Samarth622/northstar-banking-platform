@@ -4,6 +4,7 @@ import java.io.IOException;
 
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.authentication.AuthenticationFailureHandler;
+import org.springframework.stereotype.Component;
 
 import com.northstar.bank.shared.error.ApiProblems;
 import com.northstar.bank.shared.error.ProblemDetailResponseWriter;
@@ -11,6 +12,7 @@ import com.northstar.bank.shared.error.ProblemDetailResponseWriter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
+@Component
 public class LoginFailureHandler implements AuthenticationFailureHandler {
     
     private final ProblemDetailResponseWriter writer;
