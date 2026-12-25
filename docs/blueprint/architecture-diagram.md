@@ -34,7 +34,7 @@ northstar-banking-platform/
 │   ├── main/resources/
 │   │   ├── application*.yaml              Common, local, and test settings
 │   │   └── db/migration/                  Versioned Flyway schema and reference data
-│   └── test/java/                         Spring application-context smoke test
+│   └── test/java/                         Access, security, identity, error, and context tests
 ├── docs/
 │   ├── adr/                               Accepted architecture decisions
 │   ├── api/                               HTTP contracts and error codes
@@ -116,7 +116,7 @@ flowchart TD
 | Schema management | Flyway | Boot-managed | Applies ordered SQL migrations and reference data |
 | Health | Spring Boot Actuator | Boot-managed | Public health, liveness, and readiness probes |
 | Configuration | Spring YAML and environment variables | N/A | Profiles, validated application settings, and local secret injection |
-| Build and tests | Maven Wrapper | Maven 3.10.1 | Repeatable builds and the current Spring context smoke test |
+| Build and tests | Maven Wrapper | Maven 3.10.1 | Repeatable builds, the Spring context test, and the security test suite |
 
 Dependency versions are managed by the Spring Boot parent where not explicitly pinned. The exact wrapper distribution is recorded in `.mvn/wrapper/maven-wrapper.properties`.
 
@@ -141,7 +141,7 @@ The local PostgreSQL database is named `northstar`, uses the `northstar_app` acc
 4. When `northstar.identity.seed.enabled=true`, the application runner ensures `asha.customer` and `ravi.operations` exist and applies the configured password hashes. This setting is enabled in local and test, not in the base configuration.
 5. Actuator exposes health, liveness, and readiness. Readiness includes the database check; liveness does not depend on database health.
 
-The current automated test source contains a Spring application-context smoke test. Its `test` profile points to the same local PostgreSQL endpoint, so the database must be available when running that test.
+The current automated test suite contains a Spring application-context test plus 34 focused security tests. It covers request rules, application-service method security, login and logout, CSRF, session lifecycle, disabled and locked identities, password storage, and error masking. The suite currently uses the `test` profile and the shared local PostgreSQL endpoint, so the database must be available when running it. Testcontainers is the planned replacement for this shared database dependency in Phase 2.
 
 The application configuration requires the JVM to run in UTC. The Maven Spring Boot and Surefire plugins set `-Duser.timezone=UTC`; IDE or direct JAR launches need the equivalent setting.
 
@@ -198,6 +198,20 @@ The cookie is HttpOnly and SameSite Strict, has a 15-minute idle timeout, and is
 | `flyway_schema_history` | Flyway | Migration version and application history, managed by Flyway |
 
 Role codes are converted to `ROLE_<code>` authorities at login; capabilities are also granted as authorities. Current seeded identities are `asha.customer` with `ROLE_CUSTOMER` and `customer:profile:read:self`, and `ravi.operations` with `ROLE_OPERATIONS_MAKER` and `product:catalogue:read:all`. These synthetic login records are not full customer profiles.
+
+### Verification and Test Boundaries
+
+The test suite verifies architectural boundaries rather than only controller return values:
+
+| Test area | Source | Architectural behavior verified |
+|---|---|---|
+| Application context | `NorthstarBankingPlatformApplicationTests` | The Spring application starts and wires the implementation with the `test` profile |
+| URL authorization | `AccessRulesTest` | Anonymous, customer, operations, and capability-only callers receive the intended 401 or 403 decisions |
+| Method authorization | `ProductCatalogMethodSecurityTest` | Public and staff-only service operations enforce access independently of their controllers |
+| Identity and sessions | `IdentityAuthenticationTest` | Login, logout, CSRF rotation, sessions, disabled and locked identities, and password storage |
+| Error handling | `UnexpectedErrorTest` | Unexpected failures do not disclose internals and return the documented internal-error shape |
+
+The Phase 1 review records 34 automated tests, all green in the executed suite. These tests run through Maven by the same verification command used to build the application. Database replacement with Testcontainers is deferred to Phase 2; until then, architecture verification depends on a reachable local PostgreSQL instance.
 
 ### Session Login and CSRF Flow
 
@@ -452,7 +466,7 @@ The diagrams and descriptions above are derived from the runtime source and conf
 - Current identity: [auth-session-v1](../api/auth-session-v1.md)
 - Stable API error codes: [error-codes](../api/error-codes.md)
 - Sessions: [ADR-004](../adr/ADR-004-session-authentication-first.md)
-- Schema management: [ADR-005](../adr/ADR-005-flyway-owns-schema.md)
+- Schema management: [ADR-005](../adr/ADR-005-flyway-owns-schema-migrations.md)
 - Deny-by-default access: [ADR-011](../adr/ADR-011-security-baseline-deny-by-default.md)
 - Persistent identities and capabilities: [ADR-014](../adr/ADR-014-persistent-identities.md)
 - Application-service authorization: [ADR-013](../adr/ADR-013-method-security-on-application-services.md)
