@@ -6,11 +6,6 @@ spring:
     username: northstar_app
     password: "${NORTHSTAR_DB_PASSWORD}"
 
-management:
-  endpoint:
-    health:
-      show-details: always
-
 logging:
   level:
     org.hibernate.SQL: debug

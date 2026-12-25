@@ -22,7 +22,9 @@ management:
   endpoint:
     health:
       access: read-only
-      show-details: never
+      show-details: when-authorized
+      show-components: when-authorized
+      roles: "platform:health:read:details"
       probes:
         enabled: true
       group:
