@@ -20,4 +20,4 @@ Every error response is RFC 9457 Problem Details (`application/problem+json`) wi
 | `INVALID_STATE_TRANSITION` | `409` | Invalid account or transfer state change | Planned |
 | `INSUFFICIENT_AVAILABLE_FUNDS` | `422` | Not enough available balance | Planned (transfers) |
 | `RATE_LIMIT_EXCEEDED` | `429` | Too many requests | Planned (Phase 10) |
-| `INTERNAL_ERROR` | `500` | Unexpected server failure | Planned (Assignment 5, Step 7) |
+| `INTERNAL_ERROR` | `500` | Unexpected server failure. The response adds `errorId`, which matches exactly one `ERROR` log entry | Implemented (Assignment 5, Step 7) |

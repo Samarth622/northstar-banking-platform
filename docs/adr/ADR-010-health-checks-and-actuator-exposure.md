@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| Status | Accepted |
+| Status | Accepted — updated 2026-12-25: health details for holders of `platform:health:read:details` |
 | Date | 2026-12-09 |
 | Deciders | Samarth (project owner) |
 | Related | Blueprint Phase 0 (`/actuator/health`), Phase 1 (security), Phase 11 (delivery and observability); Learning Log 04, Step 4 |
@@ -57,3 +57,13 @@ Platforms distinguish two questions: **liveness** ("is the process alive?" — i
 - Phase 1: secure Actuator with Spring Security; switch `show-details` to `when-authorized`.
 - Phase 11: metrics endpoints, a separate management port, probe and pool timeouts.
 - Adding another external dependency: include it in readiness only if the application genuinely cannot serve requests without it.
+
+## Update (2026-12-25)
+
+The open point "restrict details to authorized users" is resolved (Learning Log 05, Step 7.1):
+
+- `show-details: when-authorized` and `show-components: when-authorized` in every profile; the `local` override `always` is removed.
+- `roles: "platform:health:read:details"`: Spring Boot matches the value against the caller's authorities, so a capability is used, not a role. Without `roles`, every authenticated user — every customer — would see the details.
+- The capability is granted to `OPERATIONS_MAKER` as reference data (Flyway `V6`).
+- Anonymous callers and probes see only `{"status": …}`; liveness and readiness behave the same.
+- Proven by `AccessRulesTest` (anonymous and customer see no components; staff see `components.db`).

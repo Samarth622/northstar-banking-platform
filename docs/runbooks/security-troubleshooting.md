@@ -45,6 +45,24 @@ All `401`/`403` responses are Problem Details: `401` has `"code":"AUTHENTICATION
 | Startup fails after editing `SecurityConfig`; `Caused by:` mentions `anyRequest` | A rule after `anyRequest()` | Rule order | `anyRequest().denyAll()` last |
 | `500` where `401`/`403` was expected | An MVC handler caught a security exception | `ApiExceptionHandler`, any catch-all | Re-throw security exceptions |
 
+## Health details and unexpected errors
+
+| What you see | Likely cause | First check | Fix |
+|---|---|---|---|
+| Staff see only `{"status":"UP"}` | The identity lacks `platform:health:read:details`, or logged in before it was granted | `GET /api/v1/auth/session` for that identity | Grant via the role (Flyway `V6`); log in again |
+| A customer sees health `components` | `management.endpoint.health.roles` missing: every authenticated user counts as authorized | `application.yml` | Restore `roles: "platform:health:read:details"` |
+| `500 INTERNAL_ERROR` with an `errorId` | An unexpected exception | Search the application log for the `errorId` | Fix the cause shown in that one `ERROR` entry |
+| An error body with `timestamp`, `status`, `error`, `path` (no `code`) | The exception happened inside a filter, outside Spring MVC | The log at that time | Known gap (Phase 10) |
+
+## Tests
+
+| What you see | Likely cause | First check | Fix |
+|---|---|---|---|
+| Every Spring test fails at startup: connection refused | The Docker database isn't running (tests use it until Phase 2) | `docker compose ps` | `docker compose up --wait` |
+| Tests fail: `Could not resolve placeholder` or the seed-password message | `.env` missing values, or `application-test.yml` doesn't import `.env` | `.env`; `application-test.yml` | Add the values / the import |
+| A security test fails after a change | A protection was removed or weakened — the test is doing its job | The failure message; `git diff` | Restore the protection, or change it deliberately with an ADR **and** an updated test |
+| A session-ID test fails only in MockMvc | MockMvc sends no cookie | The `sessionCookieOf(...)` helper is used on the login request | Use it; check the real app with the curl script first |
+
 ## Seeing Spring Security's decisions (TRACE logging)
 
 TRACE output shows every filter a request passes and who the caller is. It can also contain session IDs and request details, so:

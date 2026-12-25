@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | In progress — Step 1-6 of 7 complete |
+| Status | Complete - all 7 steps; G1 gate in progress |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 
@@ -18,7 +18,7 @@
 | 4 | Method security: `@EnableMethodSecurity`; every application-service method declares its access | ✅ Done |
 | 5 | Persistent identities: identity tables, own `UserDetailsService`, seeding, disabled/locked identities | ✅ Done |
 | 6 | Sessions login and logout, CSRF tokens, cookie flags, security headers, CORS check | ✅ Done |
-| 7 | Secured Actuator, catch-all error handling, first security tests, G1 gate | Not started |
+| 7 | Health details for staff, catch-all error handler, automated security tests | ✅ Done |
 
 ---
 
@@ -919,3 +919,142 @@ None new in this step. Experiments still not recorded (action A3 open).
 - [ ] What CORS does and does not protect
 - [ ] Why there is no `WWW-Authenticate` header
 - [ ] The disabled-identity gap and the two ways to close it
+
+---
+
+## Step 7: Health details, the catch-all handler and automated security tests
+
+| Field | Value |
+|-------|-------|
+| Branch | `feature/e01-actuator-errors-tests` |
+| Completed | 2026-12-25 |
+| Time spent | Not recorded |
+
+### 7.1 What I built
+
+- Flyway `V6`: `platform:health:read:details` for `OPERATIONS_MAKER`; constant in `Authorities`.
+- Health: `show-details` and `show-components` `when-authorized`, `roles` = the capability; `local` override removed. ADR-010 updated.
+- `ApiExceptionHandler`: catch-all → `500 INTERNAL_ERROR` with `errorId` (one `ERROR` log line with the same ID); `AuthenticationException` and `AccessDeniedException` re-thrown.
+- `spring-boot-starter-security-test`; 33 new tests in `AccessRulesTest`, `ProductCatalogMethodSecurityTest`, `IdentityAuthenticationTest`, `UnexpectedErrorTest`.
+- Runbook and README updated.
+
+---
+
+### 7.2 Concepts in my own words
+
+**Health details**
+
+- `show-details` decides *what* is shown, `roles` decides *who* is authorized. `when-authorized` without `roles` = every authenticated user, i.e. every customer.
+- `show-components` defaults to `always` (component names visible to everyone) — set to `when-authorized` too.
+- Spring Boot checks each `roles` value against the caller's authorities, so a capability works.
+- Authorities are fixed at login and stored in the session: a capability change only affects new logins.
+
+**The catch-all handler**
+
+- Different audiences: the customer gets fixed text and an `errorId`; support finds the incident by that ID; the developer reads the stack trace in the log; an attacker learns nothing.
+- `@ExceptionHandler(Exception.class)` catches *everything* in Spring MVC — including security exceptions from `@PreAuthorize` and from services. Re-throwing the same exception makes Spring MVC treat it as unhandled, so it reaches `ExceptionTranslationFilter` (anonymous `401`, authenticated `403`).
+- The log line holds method and path only — never the query string, headers or body.
+- Spring Boot's Problem Details handler is ordered before mine and still answers Spring MVC's own exceptions (without our `code`).
+- Exceptions thrown inside security filters never reach Spring MVC: they get Spring Boot's default error shape.
+
+**Testing security**
+
+- A test is evidence that records itself on every build. The most valuable tests prove *denials*.
+- `MockMvcTester` sends requests through the whole filter chain and Spring MVC without a server; Spring Boot 4 needs `@AutoConfigureMockMvc` for it.
+- `@WithMockUser` places a ready-made identity in the `SecurityContext` and skips login: it proves authorization, never passwords.
+- Assertions check status, content type and `code` — never `detail`.
+- A green end-to-end test does not show *which* layer protected you: each layer needs its own test (method security tested by calling the service directly).
+- Real logins in MockMvc: a `MockHttpSession` plays the cookie; real CSRF tokens are fetched from `/auth/csrf`.
+- `@Transactional` tests roll back; MockMvc runs on the test thread, so the application's database work joins the test transaction. Tests create their own identities instead of changing shared ones.
+- A positive control proves the test setup itself works.
+- `@MockitoBean` replaces a bean (and costs a separate application context).
+- Prove every test can fail: switch the protection off, watch it go red, restore it.
+
+---
+
+### 7.3 Evidence
+
+| What | Proven by | Result |
+|---|---|---|
+| Anonymous: public catalogue, status-only health, `401` elsewhere, unknown paths hidden | `AccessRulesTest.AnonymousCaller` | ✅ Automated |
+| Customer: own session, `403` on staff catalogue and unknown paths, no health details | `AccessRulesTest.Customer` | ✅ Automated |
+| Staff: full catalogue, health details | `AccessRulesTest.OperationsStaff` | ✅ Automated |
+| Capability, not role, decides | `AccessRulesTest.CapabilitiesNotRoles` | ✅ Automated |
+| Method rule protects the use case without HTTP | `ProductCatalogMethodSecurityTest` | ✅ Automated |
+| Login, session-ID change, identical failures, CSRF on login | `IdentityAuthenticationTest.Login` | ✅ Automated |
+| Session authenticates later requests; CSRF rotation; logout invalidates | `IdentityAuthenticationTest.SessionLifecycle` | ✅ Automated |
+| Disabled and locked identities cannot log in (with positive control) | `IdentityAuthenticationTest.IdentityStatus` | ✅ Automated |
+| Only `{bcrypt}` hashes stored; database refuses `{noop}` | `IdentityAuthenticationTest.PasswordStorage` | ✅ Automated |
+| `INTERNAL_ERROR` reveals only `errorId`; security exceptions still `401`/`403` | `UnexpectedErrorTest` | ✅ Automated |
+| Tests fail when protections are removed (`@PreAuthorize`, public rule, session fixation, disabled flag, re-throw) | Experiments 7.3 A/B, 7.4 A/B/C | ⏳ Not recorded |
+| Database outage → `500` after the pool timeout; log line with the same `errorId` | Experiment 7.2 a–d | ⏳ Not recorded |
+
+---
+
+### 7.4 Answers to the thinking questions
+
+**`when-authorized` without `roles`?** Every customer sees database and disk details.
+
+**Why public status, private details?** Probes cannot log in; details help attackers, not platforms.
+
+**What must Phase 8 do on role or status changes?** Expire existing sessions on status changes; force a new login (or reload authorities) on capability changes — via an audited workflow.
+
+**From "error 7f3c…" to the cause?** Search the log for the ID → one `ERROR` line with time, path and stack trace. The response holds only a meaningless random value.
+
+**Secrets in query string, headers, body?** A misplaced password or token; `Cookie`/`X-CSRF-TOKEN`; login passwords and personal data.
+
+**Exception inside a security filter?** Spring Boot's default error JSON — no `code`, no `errorId` (Phase 10).
+
+**URL rule loosened to `authenticated()` — does a test fail?** No: method security still denies. Testing the URL layer alone needs a test where the method layer cannot step in (Phase 2).
+
+**What can `@WithMockUser` not detect?** Password checks, database loading, status flags, real authorities from roles, session-ID change, CSRF on login, login handlers.
+
+**Why `code`, never `detail`?** `code` is the contract; `detail` is prose that may change.
+
+**Why not disable a seeded identity in a test?** A failure halfway leaves shared state broken; rollback cleans up even on failure.
+
+**Why the positive control?** Otherwise a broken fixture makes the "disabled" test pass for the wrong reason.
+
+**Manual checks for security settings?** One line switches a protection off silently; only checks on every build catch it.
+
+---
+
+### 7.5 Decisions
+
+- ADR-010 update: health details for holders of `platform:health:read:details`.
+- Unexpected errors: `500 INTERNAL_ERROR` + `errorId`; security exceptions always re-thrown.
+- Security behaviour is proven by automated tests on every build; every new rule or protection comes with a test that would fail without it.
+
+---
+
+### 7.6 Mistakes and corrections
+
+1. **`changesTheSessionId` failed** ("14" not changed) although protection worked in the real application (checked first with the curl script). Cause: MockMvc attaches the session object directly and sends no cookie, so the request did not declare a valid requested session ID and Spring Security skipped the ID change. Fix: a `sessionCookieOf(session)` request post-processor in the login helper, and reading the ID from the request's session. Experiment A confirmed the test still fails when protection is off. Lesson: check the real application before "fixing" production code for a failing test — the test double may be what is wrong.
+2. **PowerShell `null` error** in the cookie check: one line used alone (`$jar` unset) or no cookie in the jar. Fix: a function that reports `<no JSESSIONID in jar>` instead of failing.
+3. **Runbook TRACE row (from Claude)** said `Changed session id from … to …`; the log line reads `Changed session id from …`. Corrected.
+
+---
+
+### 7.7 Open questions (carried into Phase 2 and later)
+
+- Test the URL layer in isolation from method security. (Phase 2.)
+- Testcontainers instead of the shared Docker database. (Phase 2.)
+- Architecture test: every application-service method annotated. (Phase 2.)
+- Problem Details (with `code`) for Spring MVC's own exceptions and for filter-level errors. (Phase 3 / Phase 10.)
+- Request-wide trace IDs in logs and responses. (Phase 11.)
+
+---
+
+### 7.8 Explain-back check
+
+- [ ] `show-details`, `show-components` and `roles`, and the trap without `roles`
+- [ ] Why authorities are fixed at login, and what that means for role changes
+- [ ] What each audience gets from an `INTERNAL_ERROR`
+- [ ] Why the catch-all re-throws security exceptions, and what would break otherwise
+- [ ] What `MockMvcTester` runs and what it doesn't
+- [ ] What `@WithMockUser` proves and what it skips
+- [ ] Why each layer of defence needs its own test
+- [ ] How rolled-back tests create their own data, and why that beats changing shared data
+- [ ] Positive controls
+- [ ] How to prove that a test can fail
+- [ ] Why the session-ID test needed a simulated cookie

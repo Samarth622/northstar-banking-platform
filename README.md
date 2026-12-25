@@ -101,7 +101,7 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
 - **IntelliJ run configuration:** environment variable `SPRING_PROFILES_ACTIVE=local`, VM option `-Duser.timezone=UTC`, working directory = the repository root (so `.env` is found).
 - At startup, Flyway applies any new database migrations and Hibernate validates the entities against the schema.
 - In `local` and `test`, the two synthetic identities are created at startup from the `NORTHSTAR_DEMO_*` values in `.env` ([ADR-014](docs/adr/ADR-014-persistent-identities.md)). Changing a password in `.env` takes effect on the next start. No other environment ever gets these identities.
-- **Tests currently need the Docker database running.** This is temporary; Testcontainers replaces it in Phase 2.
+- `.\mvnw.cmd verify` also runs the **security test suite**: access rules, method security, login and logout, CSRF, disabled and locked identities, password storage and error masking. **Tests currently need the Docker database running and `.env` filled in**; Testcontainers replaces this in Phase 2.
 - `http://localhost:8080/` itself has no page; the API lives under `/api/v1` (see [API](#api)).
 
 **Health check** ([ADR-010](docs/adr/ADR-010-health-checks-and-actuator-exposure.md))
@@ -114,7 +114,7 @@ curl.exe -i http://localhost:8080/actuator/health/readiness   # can it serve req
 
 - `200` with `UP` means healthy; `503` with `DOWN` means not healthy. If the database is down, readiness is `DOWN` while liveness stays `UP`.
 - Health endpoints are public: no login is needed.
-- The `local` profile shows health details; every other environment shows only the status. For now the details are visible even without logging in; Phase 1 restricts them to authorized users.
+- Health **details** (database, disk, …) are shown only to identities with the capability `platform:health:read:details` (operations staff). Everyone else, including probes, sees only the status.
 - Health is the only Actuator endpoint. Every other endpoint is switched off and unreachable by design.
 
 Connection, migration, schema-validation and health problems: see the [local database runbook](docs/runbooks/local-database-troubleshooting.md). Login, `401` and `403` problems: see the [security runbook](docs/runbooks/security-troubleshooting.md).

@@ -14,11 +14,13 @@ public final class ApiProblems {
     public static final String ACCESS_DENIED = "ACCESS_DENIED";
     public static final String LOGIN_FAILED = "LOGIN_FAILED";
     public static final String CSRF_TOKEN_INVALID = "CSRF_TOKEN_INVALID";
+    public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
     
     private static final String LOGIN_FAILED_DETAIL = "The login attempt failed.";
     private static final String CSRF_TOKEN_INVALID_DETAIL = "A valid CSRF token is required for this request.";
     private static final String AUTHENTICATION_REQUIRED_DETAIL = "Authentication is required to access this resource.";
     private static final String ACCESS_DENIED_DETAIL = "You do not have permission to perform this action.";
+    private static final String INTERNAL_ERROR_DETAIL = "An unexpected error occurred. Quote the errorId when reporting it.";
     
     private ApiProblems() {
     } 
@@ -41,6 +43,12 @@ public final class ApiProblems {
     
     public static ProblemDetail csrfTokenInvalid(HttpServletRequest request){
         return create(HttpStatus.FORBIDDEN, CSRF_TOKEN_INVALID_DETAIL, CSRF_TOKEN_INVALID, request);
+    }
+    
+    public static ProblemDetail internalError(String errorId, HttpServletRequest request) {
+        ProblemDetail problem = create(HttpStatus.INTERNAL_SERVER_ERROR, INTERNAL_ERROR_DETAIL, INTERNAL_ERROR, request);
+        problem.setProperty("errorId", errorId);
+        return problem;
     }
     
     private static ProblemDetail create(HttpStatus status, String detail, String code, HttpServletRequest request){
