@@ -4,7 +4,7 @@
 |-------|-------|
 | Phase | 1 — Spring Security fundamentals |
 | Started | 2026-12-10 |
-| Status | Complete - all 7 steps; G1 gate in progress |
+| Status | Complete - G1 gate: conditional pass ([review](../phase-reviews//phase-1-review.md)) |
 
 > Explanations drafted with Claude. **✅ Observed** = seen on my machine, with the key output line recorded. **Expected** = standard behaviour not captured from my own run. **⏳** = not yet run or not recorded. From this phase on, a check counts only with its output line (Phase 0 review, action A3).
 

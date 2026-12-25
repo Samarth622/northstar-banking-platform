@@ -23,8 +23,8 @@ The system starts as a **modular monolith**. Selected modules may be extracted i
 | Phase | Focus | Gate | Status |
 |------:|-------|------|--------|
 | 0 | Engineering workspace and Java refresh | G0 | Complete — passed ([review](docs/phase-reviews/phase-0-review.md)) |
-| 1 | Spring Security fundamentals | G1 | In progress |
-| 2 | JUnit, Mockito and testing foundation | G2 | Not started |
+| 1 | Spring Security fundamentals | G1 | Complete - conditional pass ([review](docs/phase-reviews/phase-1-review.md)) |
+| 2 | JUnit, Mockito and testing foundation | G2 | Next |
 | 3 | Customer identity and simulated onboarding | G3 | Not started |
 | 4 | Product catalogue and account lifecycle | G4 | Not started |
 | 5 | Double-entry ledger | G5 | Not started |
