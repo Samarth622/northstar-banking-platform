@@ -2,7 +2,7 @@
 
 Backend platform for **Northstar Retail Bank (NRB)**, a fictional retail bank, built as a learn-before-build Java and Spring Boot capstone project.
 
-> **Educational simulator — synthetic data only.** This is not a real bank and not a production banking system. See the [disclaimer](#disclaimer).
+> **Educational simulator — synthetic data only.** This is not a real bank and not a production banking system only for eduaction purpose. See the [disclaimer](#disclaimer).
 
 ## What this project is
 
