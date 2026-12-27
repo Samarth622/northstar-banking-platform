@@ -1,0 +1,120 @@
+name: PR Security Gate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-phase:
+    runs-on: ubuntu-latest
+    outputs:
+      phase: ${{ steps.p.outputs.phase }}
+      cvss: ${{ steps.p.outputs.cvss }}
+      zap: ${{ steps.p.outputs.zap }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          BRANCH="${GITHUB_HEAD_REF}"
+          PHASE=$(echo "$BRANCH" | grep -oE 'e[0-9]{2}' | head -1 || true)
+          if [ -z "$PHASE" ] || [ "$(yq ".${PHASE}" docs/ci-gates/gates.yml)" = "null" ]; then PHASE=default; fi
+          echo "phase=$PHASE" >> "$GITHUB_OUTPUT"
+          echo "cvss=$(yq ".${PHASE}.cvss_fail_at" docs/ci-gates/gates.yml)" >> "$GITHUB_OUTPUT"
+          echo "zap=$(yq ".${PHASE}.zap" docs/ci-gates/gates.yml)" >> "$GITHUB_OUTPUT"
+
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Build and run all tests
+        run: chmod +x mvnw && ./mvnw -B clean verify
+        env:
+          # Use throwaway synthetic values only. Never real secrets.
+          NORTHSTAR_SEED_PASSWORD: ${{ secrets.CI_SEED_PASSWORD }}
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-scan:
+    needs: detect-phase
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: OWASP Dependency-Check
+        run: >
+          chmod +x mvnw && ./mvnw -B org.owasp:dependency-check-maven:check
+          -DfailBuildOnCVSS=${{ needs.detect-phase.outputs.cvss }}
+          -DnvdApiKey=${{ secrets.NVD_API_KEY }}
+
+  code-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      - run: chmod +x mvnw && ./mvnw -B -DskipTests package
+      - uses: github/codeql-action/analyze@v3
+
+  zap-attack:
+    needs: detect-phase
+    if: needs.detect-phase.outputs.zap == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Start database and app
+        run: |
+          docker compose up -d
+          chmod +x mvnw && ./mvnw -B -DskipTests package
+          nohup java -jar target/*.jar > app.log 2>&1 &
+          for i in $(seq 1 40); do curl -fs http://localhost:8080/actuator/health/liveness && break; sleep 3; done
+      - name: ZAP baseline attack
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: http://localhost:8080
+          fail_action: true
+
+  gate:
+    if: always()
+    needs: [verify, secrets-scan, dependency-scan, code-scan, zap-attack]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any job failed
+        run: |
+          echo '${{ toJSON(needs) }}' | grep -E '"result": "(failure|cancelled)"' && exit 1 || echo "All gates passed"

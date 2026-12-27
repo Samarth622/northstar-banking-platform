@@ -1,0 +1,13 @@
+# One entry per phase. Add a new one when you start a phase.
+default:
+  cvss_fail_at: 7
+  zap: false
+e00:
+  name: Foundation
+  cvss_fail_at: 7
+  zap: false
+e01:
+  name: Spring Security fundamentals
+  cvss_fail_at: 7
+  zap: true
+  zap_target: http://localhost:8080
