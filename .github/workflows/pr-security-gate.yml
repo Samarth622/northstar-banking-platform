@@ -12,6 +12,14 @@ concurrency:
   group: gate-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Same settings your local file holds, given to CI as environment variables.
+  SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5433/Northstar
+  SPRING_DATASOURCE_USERNAME: northstar_app
+  SPRING_DATASOURCE_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+  NORTHSTAR_DEMO_CUSTOMER_PASSWORD: ${{ secrets.CI_SEED_PASSWORD }}
+  NORTHSTAR_DEMO_STAFF_PASSWORD: ${{ secrets.CI_SEED_PASSWORD }}
+
 jobs:
   detect-phase:
     runs-on: ubuntu-latest
@@ -32,6 +40,20 @@ jobs:
 
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: Northstar
+          POSTGRES_USER: northstar_app
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U northstar_app -d Northstar"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -40,10 +62,7 @@ jobs:
           java-version: 21
           cache: maven
       - name: Build and run all tests
-        run: chmod +x mvnw && ./mvnw -B clean verify
-        env:
-          # Use throwaway synthetic values only. Never real secrets.
-          NORTHSTAR_SEED_PASSWORD: ${{ secrets.CI_SEED_PASSWORD }}
+        run: chmod +x mvnw && ./mvnw -B clean verify -DtrimStackTrace=false
 
   secrets-scan:
     runs-on: ubuntu-latest
@@ -91,6 +110,20 @@ jobs:
     needs: detect-phase
     if: needs.detect-phase.outputs.zap == 'true'
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: Northstar
+          POSTGRES_USER: northstar_app
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U northstar_app -d Northstar"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -98,12 +131,14 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
-      - name: Start database and app
+      - name: Build and start the app
+        env:
+          SPRING_PROFILES_ACTIVE: test
         run: |
-          docker compose up -d
           chmod +x mvnw && ./mvnw -B -DskipTests package
           nohup java -jar target/*.jar > app.log 2>&1 &
           for i in $(seq 1 40); do curl -fs http://localhost:8080/actuator/health/liveness && break; sleep 3; done
+          tail -n 50 app.log
       - name: ZAP baseline attack
         uses: zaproxy/action-baseline@v0.12.0
         with:
