@@ -1,0 +1,172 @@
+name: PR Security Gate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same settings your local file holds, given to CI as environment variables.
+  SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5433/Northstar
+  SPRING_DATASOURCE_USERNAME: northstar_app
+  SPRING_DATASOURCE_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+  NORTHSTAR_DEMO_CUSTOMER_PASSWORD: ${{ secrets.CI_SEED_PASSWORD }}
+  NORTHSTAR_DEMO_STAFF_PASSWORD: ${{ secrets.CI_SEED_PASSWORD }}
+
+jobs:
+  detect-phase:
+    runs-on: ubuntu-latest
+    outputs:
+      phase: ${{ steps.p.outputs.phase }}
+      cvss: ${{ steps.p.outputs.cvss }}
+      zap: ${{ steps.p.outputs.zap }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        run: |
+          BRANCH="${GITHUB_HEAD_REF}"
+          PHASE=$(echo "$BRANCH" | grep -oE 'e[0-9]{2}' | head -1 || true)
+          if [ -z "$PHASE" ] || [ "$(yq ".${PHASE}" docs/ci-gates/gates.yml)" = "null" ]; then PHASE=default; fi
+          echo "phase=$PHASE" >> "$GITHUB_OUTPUT"
+          echo "cvss=$(yq ".${PHASE}.cvss_fail_at" docs/ci-gates/gates.yml)" >> "$GITHUB_OUTPUT"
+          echo "zap=$(yq ".${PHASE}.zap" docs/ci-gates/gates.yml)" >> "$GITHUB_OUTPUT"
+
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: Northstar
+          POSTGRES_USER: northstar_app
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U northstar_app -d Northstar"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Build and run all tests
+        run: chmod +x mvnw && ./mvnw -B clean verify -DtrimStackTrace=false
+
+  secrets-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-scan:
+    needs: detect-phase
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Today's date for the cache key
+        id: today
+        run: echo "d=$(date +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - name: Restore vulnerability data
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: depcheck-${{ steps.today.outputs.d }}
+          restore-keys: depcheck-
+      - name: OWASP Dependency-Check
+        run: >
+          chmod +x mvnw && ./mvnw -B org.owasp:dependency-check-maven:check
+          -DfailBuildOnCVSS=${{ needs.detect-phase.outputs.cvss }}
+          -DnvdApiKey=${{ secrets.NVD_API_KEY }}
+      - name: Save vulnerability data
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: depcheck-${{ steps.today.outputs.d }}
+
+  code-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: java-kotlin
+          build-mode: manual
+      - run: chmod +x mvnw && ./mvnw -B -DskipTests package
+      - uses: github/codeql-action/analyze@v3
+
+  zap-attack:
+    needs: detect-phase
+    if: needs.detect-phase.outputs.zap == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: Northstar
+          POSTGRES_USER: northstar_app
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U northstar_app -d Northstar"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      - name: Build and start the app
+        env:
+          SPRING_PROFILES_ACTIVE: test
+        run: |
+          chmod +x mvnw && ./mvnw -B -DskipTests package
+          nohup java -jar target/*.jar > app.log 2>&1 &
+          for i in $(seq 1 40); do curl -fs http://localhost:8080/actuator/health/liveness && break; sleep 3; done
+          tail -n 50 app.log
+      - name: ZAP baseline attack
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: http://localhost:8080
+          fail_action: true
+          cmd_options: '-I'
+          allow_issue_writing: false
+
+  gate:
+    if: always()
+    needs: [verify, secrets-scan, dependency-scan, code-scan, zap-attack]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail if any job failed
+        run: |
+          echo '${{ toJSON(needs) }}' | grep -E '"result": "(failure|cancelled)"' && exit 1 || echo "All gates passed"
