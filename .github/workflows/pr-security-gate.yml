@@ -144,6 +144,8 @@ jobs:
         with:
           target: http://localhost:8080
           fail_action: true
+          cmd_options: '-I'
+          allow_issue_writing: false
 
   gate:
     if: always()
