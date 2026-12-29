@@ -11,3 +11,8 @@ e01:
   cvss_fail_at: 7
   zap: true
   zap_target: http://localhost:8080
+e02:
+  name: JUnit, Mockito and testing foundation
+  cvss_fail_at: 7
+  zap: true
+  zap_target: http://localhost:8080
