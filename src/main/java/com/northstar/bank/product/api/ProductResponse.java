@@ -1,8 +1,7 @@
 package com.northstar.bank.product.api;
 
 import com.northstar.bank.product.application.ProductSummary;
-
-import java.math.RoundingMode;
+import com.northstar.bank.shared.money.Money;
 
 public record ProductResponse(
     String productCode,
@@ -12,13 +11,12 @@ public record ProductResponse(
 ) {
     
     static ProductResponse from(ProductSummary summary) {
+        Money minOpening = summary.minOpeningAmount();
         return new ProductResponse(
             summary.productCode(),
             summary.name(),
-            summary.currency(),
-            summary.minOpeningAmount()
-                .setScale(2, RoundingMode.UNNECESSARY)
-                .toPlainString()
+            minOpening.currency().getCurrencyCode(),
+            minOpening.toPlaString()
         );
     }
 

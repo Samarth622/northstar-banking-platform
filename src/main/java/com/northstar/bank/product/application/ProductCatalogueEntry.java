@@ -1,12 +1,11 @@
 package com.northstar.bank.product.application;
 
-import java.math.BigDecimal;
+import com.northstar.bank.shared.money.Money;
 
 public record ProductCatalogueEntry(
     String productCode,
     String name,
-    String currency,
-    BigDecimal minOpeningAmount,
+    Money minOpeningAmount,
     boolean active
 ) {
 
