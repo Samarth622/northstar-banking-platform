@@ -3,11 +3,13 @@ package com.northstar.bank.product.application;
 import com.northstar.bank.identity.api.Authorities;
 import com.northstar.bank.product.infrastructure.AccountProductEntity;
 import com.northstar.bank.product.infrastructure.AccountProductRepository;
+import com.northstar.bank.shared.money.Money;
 
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Currency;
 import java.util.List;
 import java.util.Optional;
 
@@ -46,8 +48,7 @@ public class ProductCatalogService {
         return new ProductSummary(
             entity.getProductCode(),
             entity.getName(),
-            entity.getCurrency(),
-            entity.getMinOpeningAmount()
+            minOpeningAmount(entity)
         );
     }
     
@@ -55,10 +56,13 @@ public class ProductCatalogService {
         return new ProductCatalogueEntry(
             entity.getProductCode(),
             entity.getName(),
-            entity.getCurrency(),
-            entity.getMinOpeningAmount(),
+            minOpeningAmount(entity),
             entity.isActive()
         );
+    }
+    
+    private static Money minOpeningAmount(AccountProductEntity entity) {
+        return new Money(entity.getMinOpeningAmount(), Currency.getInstance(entity.getCurrency()));
     }
 
 }

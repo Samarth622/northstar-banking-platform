@@ -46,6 +46,9 @@ PostgreSQL runs in Docker Compose for local development; the project does not de
 | PostgreSQL (Docker image tag) | `postgres:18.7` | postgresql.org release announcements (18.7: 2026-11-12; 19.0: 2026-11-19); Docker Hub official image | ✅ Starts healthy with Docker Compose |
 | Docker Engine (developer machine) | 29.9.3 | `docker version` | ✅ Developer tooling, not pinned |
 | Docker Compose plugin (developer machine) | 5.7.1 | `docker compose version` | ✅ Developer tooling, not pinned |
+| JUnit Jupiter | 6.1.3 | Managed by the Spring Boot 4.2.0 BOM |
+| Mockito | 5.24.0 | Managed by the Spring Boot 4.2.0 BOM |
+| AssertJ | 3.27.7 | Managed by the Spring Boot 4.2.0 BOM |
 
 **Compatibility evidence (2026-11-23):** `.\mvnw.cmd clean verify` → `Tests run: 1, Failures: 0, Errors: 0, Skipped: 0`, `BUILD SUCCESS`, on Java 21 with Spring Boot 4.1.2.
 
