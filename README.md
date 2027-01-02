@@ -101,7 +101,7 @@ On macOS/Linux use `cp` instead of `Copy-Item` and `./mvnw` instead of `.\mvnw.c
 - **IntelliJ run configuration:** environment variable `SPRING_PROFILES_ACTIVE=local`, VM option `-Duser.timezone=UTC`, working directory = the repository root (so `.env` is found).
 - At startup, Flyway applies any new database migrations and Hibernate validates the entities against the schema.
 - In `local` and `test`, the two synthetic identities are created at startup from the `NORTHSTAR_DEMO_*` values in `.env` ([ADR-014](docs/adr/ADR-014-persistent-identities.md)). Changing a password in `.env` takes effect on the next start. No other environment ever gets these identities.
-- `.\mvnw.cmd verify` also runs the **security test suite**: access rules, method security, login and logout, CSRF, disabled and locked identities, password storage and error masking. **Tests currently need the Docker database running and `.env` filled in**; Testcontainers replaces this in Phase 2.
+- **Tests:** `.\mvnw.cmd test` runs the **unit tests** only — no Docker, a few seconds. `.\mvnw.cmd verify` also runs the **integration tests** (`*IT`): the access matrix, security, login and sessions, API contracts and error handling. Integration tests currently need the Docker database running and `.env` filled in; Testcontainers replaces this later in Phase 2. How to write tests: [test conventions](docs/testing/test-conventions.md).
 - `http://localhost:8080/` itself has no page; the API lives under `/api/v1` (see [API](#api)).
 
 **Health check** ([ADR-010](docs/adr/ADR-010-health-checks-and-actuator-exposure.md))
@@ -146,6 +146,7 @@ northstar-banking-platform/
     ├── learning-log/   Concept notes, one file per assignment
     ├── phase-reviews/  Gate records and retrospectives, one per phase
     ├── runbooks/       Troubleshooting guides
+    |── testing/        Test conventions
     └── blueprint/      Project blueprint (design reference)
 ```
 
@@ -157,6 +158,7 @@ Further modules, migrations and delivery files are added as each phase begins.
 - [Architecture decision records](docs/adr)
 - [Learning log](docs/learning-log)
 - [Runbooks](docs/runbooks)
+- [Test conventions](docs/testing/test-conventions.md)
 - [Phase reviews](docs/phase-reviews)
 - [Project blueprint](docs/blueprint)
 - [On-demand local code review](docs/deep-code-review-setup.md)
