@@ -13,7 +13,7 @@ import com.northstar.bank.identity.api.Authorities;
 
 @SpringBootTest
 @ActiveProfiles("test")
-public class ProductCatalogMethodSecurityTest {
+public class ProductCatalogMethodSecurityIT {
 
     @Autowired
     private ProductCatalogService productCatalogService;

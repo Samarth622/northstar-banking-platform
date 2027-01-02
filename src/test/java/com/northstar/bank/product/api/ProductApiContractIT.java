@@ -14,7 +14,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-public class ProductApiContractTest {
+public class ProductApiContractIT {
 
     @Autowired
     private MockMvcTester mvc;

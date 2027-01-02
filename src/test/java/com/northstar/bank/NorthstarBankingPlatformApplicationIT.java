@@ -6,7 +6,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 @SpringBootTest
 @ActiveProfiles("test")
-class NorthstarBankingPlatformApplicationTests {
+class NorthstarBankingPlatformApplicationIT {
 
 	@Test
 	void contextLoads() {
