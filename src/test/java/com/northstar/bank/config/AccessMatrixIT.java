@@ -28,7 +28,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-public class AccessMatrixTest {
+public class AccessMatrixIT {
 
     @Autowired
     private MockMvcTester mvc;

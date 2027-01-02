@@ -29,7 +29,7 @@ import jakarta.servlet.http.HttpSession;
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Transactional
-public class IdentityAuthenticationTest {
+public class IdentityAuthenticationIT {
     
     private static final String CSRF_URL = "/api/v1/auth/csrf";
     private static final String LOGIN_URL = "/api/v1/auth/login";

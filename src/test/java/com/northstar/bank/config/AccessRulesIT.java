@@ -20,7 +20,7 @@ import com.northstar.bank.identity.api.Authorities;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-class AccessRulesTest {
+class AccessRulesIT {
 
     @Autowired
     private MockMvcTester mvc;

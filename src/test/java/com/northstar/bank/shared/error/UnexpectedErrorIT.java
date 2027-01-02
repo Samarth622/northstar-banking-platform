@@ -21,7 +21,7 @@ import com.northstar.bank.product.application.ProductCatalogService;
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-public class UnexpectedErrorTest {
+public class UnexpectedErrorIT {
     
     @Autowired
     private MockMvcTester mvc;
